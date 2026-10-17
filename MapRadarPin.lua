@@ -169,12 +169,16 @@ function MapRadarPin:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
     local pinY = self.pin.normalizedY
 
     -- TODO: perhaps move that to separate method with checking also texture, tint or something else?
-    if not hasPlayerMoved and self.x == pinX and self.y == pinY then
-        return -- If nothing changed then skip update. 
+    local isPinMoved = self.x ~= pinX or self.y ~= pinY
+    if not hasPlayerMoved and not isPinMoved then
+        return -- If nothing changed then skip update.
     end
 
-    self.x = pinX
-    self.y = pinY
+    if isPinMoved then
+        self.x = pinX
+        self.y = pinY
+        self.skipEpoch = nil -- the range skip assumed the old position
+    end
 
     -- Set hasPlayerMoved to true so that base method update moving targets when you are not moving
     MapRadarPinBase.UpdatePin(self, playerX, playerY, heading, true)
@@ -189,7 +193,7 @@ function MapRadarPin:UpdateLabel()
     local text = ""
 
     if MR.modeSettings.showDistance then
-        text = zoStrformat("<<1>>", self.distance)
+        text = self:GetDistanceText()
     end
 
     if MR.showPinLoc then
@@ -212,7 +216,7 @@ function MapRadarPin:UpdateLabel()
         end
     end
 
-    self.label:SetText(text)
+    self:SetLabelText(text)
 end
 
 function MapRadarPin:IsValidPin(pin)

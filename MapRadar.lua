@@ -76,10 +76,26 @@ local getPlayerCameraHeading = GetPlayerCameraHeading
 local getMapPlayerPosition = GetMapPlayerPosition
 local pinManager = ZO_WorldMap_GetPinManager()
 local refreshMeterCoefficient -- set in initialize (MapRadarPinBase.lua loads after this file)
+local trackTravel -- set in initialize
+local updatePins -- set in initialize
 local updateDirtyPins -- set in initialize
 
 local UIWidth, UIHeight = GuiRoot:GetDimensions()
 local playerPin = pinManager:GetPlayerPin()
+
+-- World map pins that failed IsValidPin, remembered per pin object while its type and tag stay the same,
+-- so the many pins the radar does not show are not checked again on every refresh. Cleared on settings
+-- changes and every few seconds, since a pin's icon (which IsValidPin filters on) can change in place.
+local REJECTED_PINS_LIFETIME = 25 -- pin refresh passes (~5 s)
+local rejectedPinTypes, rejectedPinTags
+local rejectedPinPasses = 0
+
+local function clearRejectedPins()
+    rejectedPinTypes = setmetatable({}, {__mode = "k"})
+    rejectedPinTags = setmetatable({}, {__mode = "k"})
+    rejectedPinPasses = 0
+end
+clearRejectedPins()
 
 -- https://esoapi.uesp.net/100031/src/ingame/map/mappin.lua.html
 -- https://esodata.uesp.net/100025/src/ingame/map/worldmap.lua.html
@@ -94,7 +110,7 @@ local function registerMapPins()
 
     -- Dispose invalid pins
     for k, radarPin in pairs(MR.activePins) do
-        if radarPin.isCorrupted or not MapRadarPin:IsValidPin(radarPin.pin) or pins[k] ~= radarPin.pin then
+        if pins[k] ~= radarPin.pin or radarPin.isCorrupted or not MapRadarPin:IsValidPin(radarPin.pin) then
             MR.activePins[k]:Dispose()
             MR.activePins[k] = nil
         end
@@ -104,12 +120,28 @@ local function registerMapPins()
     local heading = getPlayerCameraHeading()
     refreshMeterCoefficient()
 
+    rejectedPinPasses = rejectedPinPasses + 1
+    if rejectedPinPasses > REJECTED_PINS_LIFETIME then
+        clearRejectedPins()
+    end
+
     -- Add new pins that did not exist
     for key, pin in pairs(pins) do
-        if MR.activePins[key] == nil and MapRadarPin:IsValidPin(pin) and pin.normalizedX and pin.normalizedY then
-            local radarPin = MapRadarPin:New(pin, key)
-            radarPin:UpdatePin(playerX, playerY, heading, true)
-            MR.activePins[key] = radarPin
+        if MR.activePins[key] == nil then
+            local pinType = pin:GetPinType()
+            local pinTag = pin.m_PinTag -- ZO_MapPin has no getter for it
+            local rejectedType = rejectedPinTypes[pin]
+
+            if rejectedType == nil or rejectedType ~= pinType or rejectedPinTags[pin] ~= pinTag then
+                if not MapRadarPin:IsValidPin(pin) then
+                    rejectedPinTypes[pin] = pinType
+                    rejectedPinTags[pin] = pinTag
+                elseif pin.normalizedX and pin.normalizedY then
+                    local radarPin = MapRadarPin:New(pin, key)
+                    radarPin:UpdatePin(playerX, playerY, heading, true)
+                    MR.activePins[key] = radarPin
+                end
+            end
         end
     end
 
@@ -178,6 +210,7 @@ local function mapUpdate()
 
     -- One coefficient lookup per tick, shared by all pins
     refreshMeterCoefficient()
+    trackTravel(playerX, playerY)
 
     -- reposition pins
     for key, radarPin in pairs(MR.activePins) do
@@ -185,9 +218,7 @@ local function mapUpdate()
     end
 
     if hasPlayerMoved then
-        for key, customPin in pairs(MR.customPinLayer) do
-            customPin:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
-        end
+        updatePins(MR.customPinLayer, playerX, playerY, heading)
     else
         -- Standing still: only pins easing to a new edge stacking offset or with changed duplicate state
         updateDirtyPins(playerX, playerY, heading)
@@ -235,6 +266,8 @@ local function initialize(eventType, addonName)
     SCENE_MANAGER:GetScene("hud"):AddFragment(fragment)
 
     refreshMeterCoefficient = MapRadarPinBase.RefreshMeterCoefficient
+    trackTravel = MapRadarPinBase.TrackTravel
+    updatePins = MapRadarPinBase.UpdatePins
     updateDirtyPins = MapRadarPinBase.UpdateDirtyPins
 
     EVENT_MANAGER:RegisterForUpdate("MapRadar_OnUpdate", 30, MR.Profile("OnUpdate", mapUpdate))
@@ -242,12 +275,25 @@ local function initialize(eventType, addonName)
     EVENT_MANAGER:RegisterForUpdate("MapRadar_PinCheck", 300, MR.Profile("PinCheck", mapPinIntegrityCheck))
     EVENT_MANAGER:RegisterForUpdate("MapRadar_EdgeStack", 200, MR.Profile("EdgeStack", stackEdgePins))
 
+    -- HarvestMap's own zone/map events do the first load
+    local loadedHarvestSettings = MR.modeSettings.showHarvestMap and MR.modeSettings or false
+
     CALLBACK_MANAGER:RegisterCallback(
         "MapRadar_Reset",
         function()
             playerHeading = 0
 
-            MapRadar_LoadHarvestPins()
+            -- Settings may have changed which world map pins are valid
+            clearRejectedPins()
+
+            -- Rebuilding HarvestMap pins is expensive and slider drags reset on every step,
+            -- so only do it when they are switched on or off or the mode changes
+            local harvestSettings = MR.modeSettings.showHarvestMap and MR.modeSettings or false
+            if harvestSettings ~= loadedHarvestSettings then
+                loadedHarvestSettings = harvestSettings
+                MapRadar_LoadHarvestPins()
+            end
+
             setVisibilityForRadarTexture()
         end
     )

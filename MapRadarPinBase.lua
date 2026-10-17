@@ -15,6 +15,15 @@ MapRadarPinBase = {}
 
 -- Meter coefficient of the current map, refreshed once per batch of pin updates instead of per pin
 local meterCoefficient, isMeterCalibrated = 0.005, false
+local meterMapId = nil
+
+-- Range skip: an out of range pin cannot come into range before the player has travelled the gap,
+-- so it is not checked again until then. travel is the player's total path in meters; a new
+-- rangeEpoch drops every skip when the map, its scale or the range setting change.
+local travel = 0
+local lastPlayerX, lastPlayerY = nil, nil
+local rangeEpoch = 0
+local rangeMaxDistance = nil
 
 -- Pins to redraw while the player stands still (edge stacking easing, duplicate changes).
 -- Weak keys, so disposed pins drop out on their own.
@@ -23,10 +32,10 @@ local dirtyPins = setmetatable({}, {__mode = "k"})
 -- ========================================================================================
 -- helper methods
 
-local function getMeterCoefficient()
+local function getMeterCoefficient(mapId)
 
     -- Zone data, then calibrated value, then temporary approximation (see WorldScaleCalibrator)
-    local coefficient, isCalibrated = getMapMeterCoefficient(getCurrentMapId())
+    local coefficient, isCalibrated = getMapMeterCoefficient(mapId)
     if coefficient ~= nil then
         return coefficient, isCalibrated
     end
@@ -47,7 +56,33 @@ end
 
 -- Call once before each batch of UpdatePin calls (draw tick, newly created pins)
 function MapRadarPinBase.RefreshMeterCoefficient()
-    meterCoefficient, isMeterCalibrated = getMeterCoefficient()
+    local mapId = getCurrentMapId()
+    local coefficient, isCalibrated = getMeterCoefficient(mapId)
+
+    -- Pin distances change with the map or its scale, so stored range skips no longer hold
+    if mapId ~= meterMapId or coefficient ~= meterCoefficient then
+        meterMapId = mapId
+        rangeEpoch = rangeEpoch + 1
+        lastPlayerX = nil
+    end
+
+    meterCoefficient, isMeterCalibrated = coefficient, isCalibrated
+end
+
+-- Call once per draw tick, after RefreshMeterCoefficient
+function MapRadarPinBase.TrackTravel(playerX, playerY)
+    -- Range changed (slider, mode switch): check every pin again
+    local maxDistance = MR.modeSettings.maxDistance
+    if maxDistance ~= rangeMaxDistance then
+        rangeMaxDistance = maxDistance
+        rangeEpoch = rangeEpoch + 1
+    end
+
+    if lastPlayerX ~= nil then
+        local dx, dy = playerX - lastPlayerX, playerY - lastPlayerY
+        travel = travel + sqrt(dx * dx + dy * dy) / meterCoefficient
+    end
+    lastPlayerX, lastPlayerY = playerX, playerY
 end
 
 -- ========================================================================================
@@ -64,6 +99,7 @@ local edgeBuckets = {} -- bearing bucket -> pins already placed in it
 local edgeBucketSizes = {}
 
 local hasEdgeOffsets = false
+local isLayoutChanged = true -- set when pins are redrawn; the layout cannot change otherwise
 
 local function compareEdgePins(a, b)
     return a.edgeOrder < b.edgeOrder
@@ -106,6 +142,12 @@ function MapRadarPinBase.StackEdgePins()
         end
         return
     end
+
+    -- Nothing redrawn since the last pass (e.g. standing still), so the layout is the same
+    if not isLayoutChanged then
+        return
+    end
+    isLayoutChanged = false
 
     local count = collectEdgePins(MR.activePins, 0)
     count = collectEdgePins(MR.customPinLayer, count)
@@ -212,12 +254,22 @@ function MapRadarPinBase.StackEdgePins()
     end
 end
 
+-- Draw tick for a large pin list (HarvestMap): pins waiting out a range skip are passed over
+-- without a method call, which is most of their cost
+function MapRadarPinBase.UpdatePins(pins, playerX, playerY, heading)
+    for _, radarPin in pairs(pins) do
+        if radarPin.skipEpoch ~= rangeEpoch or travel >= radarPin.skipUntilTravel then
+            radarPin:UpdatePin(playerX, playerY, heading, true)
+        end
+    end
+end
+
 -- Draw tick while the player stands still: redraw only pins easing to a new edge offset or whose
 -- duplicate state changed, until they settle
 function MapRadarPinBase.UpdateDirtyPins(playerX, playerY, heading)
     for radarPin in pairs(dirtyPins) do
         if radarPin.texture == nil then
-            dirtyPins[radarPin] = nil -- disposed
+            dirtyPins[radarPin] = nil -- disposed, or out of range without controls
         else
             radarPin:UpdatePin(playerX, playerY, heading, true)
             if not radarPin.isOnEdge or abs(radarPin.edgeTarget - radarPin.edgeOffset) < 0.05 then
@@ -337,7 +389,7 @@ end
 -- MapRadarPinBase handling methods
 function MapRadarPinBase:SetHidden(flag)
     -- Called on every draw tick, so only touch the controls when the state changes
-    if self.isHidden == flag then
+    if self.isHidden == flag or self.texture == nil then
         return
     end
     self.isHidden = flag
@@ -351,6 +403,7 @@ function MapRadarPinBase:SetHidden(flag)
     end
 end
 
+-- Returns isVisible, isOutOfRange
 function MapRadarPinBase:SetVisibility(isCalibrated)
     -- modeSettings is replaced on mode switch, so read it per call
     local modeSettings = MR.modeSettings
@@ -359,16 +412,23 @@ function MapRadarPinBase:SetVisibility(isCalibrated)
     -- Most pin types they should be visible only in certain range
     if not self.showAlways and distance > modeSettings.maxDistance then
         -- d(zo_strformat("Pin is not visible: <<1>>  <<2>> > <<3>>", self.key, self.distance, MapRadar.modeSettings.maxDistance))
-        self:SetHidden(true)
-        return false
+        if self.hasLazyControls then
+            self:ReleaseControls()
+        else
+            self:SetHidden(true)
+        end
+        return false, true
     end
 
     -- Another pin with the same icon is drawn on this spot (see MarkDuplicates)
     if self.isDuplicate then
         self:SetHidden(true)
-        return false
+        return false, false
     end
 
+    if self.texture == nil then
+        self:AcquireControls()
+    end
     self:SetHidden(false)
 
     local minAlpha = modeSettings.minAlpha / 100
@@ -380,16 +440,23 @@ function MapRadarPinBase:SetVisibility(isCalibrated)
         alpha = max(minAlpha, maxAlpha - (distance - zoomRange) / zoomRange)
     end
 
-    self.texture:SetAlpha(alpha)
+    -- Most pins keep the same alpha, so only touch the controls when it visibly changes
+    local drawnAlpha = self.alpha
+    if drawnAlpha == nil or abs(alpha - drawnAlpha) >= 0.004 or isCalibrated ~= self.isCalibrated then
+        self.alpha = alpha
+        self.isCalibrated = isCalibrated
 
-    if self.pointer ~= nil then
-        self.pointer:SetAlpha(alpha)
-    end
+        self.texture:SetAlpha(alpha)
 
-    if self.label ~= nil then
-        self.label:SetColor(1, 1, isCalibrated and 1 or 0, alpha)
+        if self.pointer ~= nil then
+            self.pointer:SetAlpha(alpha)
+        end
+
+        if self.label ~= nil then
+            self.label:SetColor(1, 1, isCalibrated and 1 or 0, alpha)
+        end
     end
-    return true
+    return true, false
 end
 
 function MapRadarPinBase:SetPinDimensions(pinSize)
@@ -402,8 +469,14 @@ function MapRadarPinBase:SetPinDimensions(pinSize)
 
     local distanceScale = max(minScale, maxScale - self.distance / modeSettings.zoomRange / 2)
 
-    self.scaledSize = self.size * distanceScale
-    self.texture:SetDimensions(self.scaledSize, self.scaledSize)
+    local scaledSize = self.size * distanceScale
+    self.scaledSize = scaledSize
+
+    -- Skip size changes below a tenth of a UI unit (most pins are at min scale anyway)
+    if abs(scaledSize - self.drawnSize) >= 0.1 then
+        self.drawnSize = scaledSize
+        self.texture:SetDimensions(scaledSize, scaledSize)
+    end
 end
 
 function MapRadarPinBase:ApplyTexture()
@@ -425,7 +498,12 @@ end
 function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
 
     if not hasPlayerMoved then
-        return -- If nothing changed then skip update. 
+        return -- If nothing changed then skip update.
+    end
+
+    -- Out of range: nothing to do until the player could have travelled into range
+    if self.skipEpoch == rangeEpoch and travel < self.skipUntilTravel then
+        return
     end
 
     local dx = self.x - playerX
@@ -434,8 +512,16 @@ function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
     self.distance = sqrt(dx * dx + dy * dy) / meterCoefficient
 
     -- Set visibility (hidden or transparency) and if not visible then stop processing further
-    if not self:SetVisibility(isMeterCalibrated) then
-        self.isOnEdge = false
+    local isVisible, isOutOfRange = self:SetVisibility(isMeterCalibrated)
+    if not isVisible then
+        if self.isOnEdge then
+            self.isOnEdge = false
+            isLayoutChanged = true
+        end
+        if isOutOfRange then
+            self.skipEpoch = rangeEpoch
+            self.skipUntilTravel = travel + self.distance - MR.modeSettings.maxDistance
+        end
         return
     end
 
@@ -446,6 +532,7 @@ function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
     -- Beyond the radar edge pins are clamped to it and eased towards their edge stacking offset
     local isOnEdge = radarDistance > maxRadarDistance
     self.isOnEdge = isOnEdge
+    isLayoutChanged = true
     if isOnEdge then
         local edgeOffset = self.edgeOffset + (self.edgeTarget - self.edgeOffset) * EDGE_STACK_EASE
         self.edgeOffset = edgeOffset
@@ -466,9 +553,15 @@ function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
     -- Resize pin
     self:SetPinDimensions()
 
-    -- Reposition pin
-    self.texture:ClearAnchors()
-    self.texture:SetAnchor(CENTER, MR.playerPinTexture, CENTER, dx, dy)
+    -- Reposition pin, skipping moves below half a UI unit (walking moves pins ~0.2 per draw tick)
+    local anchorX = self.anchorX
+    if anchorX == nil or abs(dx - anchorX) >= 0.5 or abs(dy - self.anchorY) >= 0.5 then
+        self.anchorX, self.anchorY = dx, dy
+
+        local texture = self.texture
+        texture:ClearAnchors()
+        texture:SetAnchor(CENTER, MR.playerPinTexture, CENTER, dx, dy)
+    end
 
     -- Pointer points only for quests (not affected by range)
     if self.pointer ~= nil then
@@ -490,22 +583,79 @@ end
 
 -- Show distance near pin (only while the pin is visible); subclasses override for extra label data
 function MapRadarPinBase:UpdateLabel()
-    if self.label ~= nil and MR.modeSettings.showDistance then
-        self.label:SetText(zoStrformat("<<1>>", self.distance))
+    self:SetLabelText(MR.modeSettings.showDistance and self:GetDistanceText() or "")
+end
+
+-- Distance in whole meters, formatted only when that value changes
+function MapRadarPinBase:GetDistanceText()
+    local meters = floor(self.distance + 0.5)
+    if meters ~= self.labelMeters then
+        self.labelMeters = meters
+        self.distanceText = zoStrformat("<<1>>", meters)
+    end
+    return self.distanceText
+end
+
+function MapRadarPinBase:SetLabelText(text)
+    if text ~= self.labelText and self.label ~= nil then
+        self.labelText = text
+        self.label:SetText(text)
+    end
+end
+
+-- ========================================================================================
+-- Controls: pins created with lazy controls (thousands of HarvestMap nodes) only hold them while in range
+
+function MapRadarPinBase:AcquireControls()
+    local texture, textureKey = MR.pinPool:AcquireObject()
+    self.texture = texture
+    self.textureKey = textureKey
+
+    local label, labelKey = MR.pinLabelPool:AcquireObject()
+    label:ClearAnchors()
+    label:SetAnchor(BOTTOMLEFT, texture, BOTTOMRIGHT)
+    self.label = label
+    self.labelKey = labelKey
+
+    -- New controls: forget the state cached for the previous ones
+    self.isHidden = nil
+    self.alpha = nil
+    self.isCalibrated = nil
+    self.drawnSize = 0
+    self.anchorX = nil
+    self.labelText = nil
+
+    self:ApplyTexture()
+    self:ApplyTint()
+end
+
+function MapRadarPinBase:ReleaseControls()
+    local texture = self.texture
+    if texture == nil then
+        return
+    end
+
+    texture:ClearAnchors()
+    MR.pinPool:ReleaseObject(self.textureKey)
+    self.texture = nil
+    self.textureKey = nil
+
+    local label = self.label
+    if label ~= nil then
+        label:SetText("")
+        label:ClearAnchors()
+        MR.pinLabelPool:ReleaseObject(self.labelKey)
+        self.label = nil
+        self.labelKey = nil
     end
 end
 
 -- ========================================================================================
 -- ctor
-function MapRadarPinBase:New(key, x, y, showPointer)
+function MapRadarPinBase:New(key, x, y, showPointer, hasLazyControls)
     local radarPin = {}
     setmetatable(radarPin, self)
     self.__index = self
-
-    local texture, textureKey = MR.pinPool:AcquireObject()
-
-    radarPin.texture = texture
-    radarPin.textureKey = textureKey
 
     radarPin.key = key
 
@@ -517,13 +667,11 @@ function MapRadarPinBase:New(key, x, y, showPointer)
     radarPin.edgeTarget = 0
     radarPin.isDuplicate = false
 
-    radarPin:ApplyTexture()
-    radarPin:ApplyTint()
-
-    local label, labelKey = MR.pinLabelPool:AcquireObject()
-    label:SetAnchor(BOTTOMLEFT, radarPin.texture, BOTTOMRIGHT)
-    radarPin.label = label
-    radarPin.labelKey = labelKey
+    -- Lazy pins acquire their controls when first shown and release them when out of range
+    radarPin.hasLazyControls = hasLazyControls
+    if not hasLazyControls then
+        radarPin:AcquireControls()
+    end
 
     if showPointer then
         local pointerTexture, pointerKey = MR.pointerPool:AcquireObject()
@@ -547,29 +695,25 @@ function MapRadarPinBase:Dispose()
 
     callbackManager:FireCallbacks("OnMapRadar_RemovePin", self)
 
+    -- Pins it pushed off the edge can move back in
+    if self.isOnEdge then
+        self.isOnEdge = false
+        isLayoutChanged = true
+    end
+
     if self.animationTimeline then
         self.animationTimeline:Stop()
         self.animationTimeline = nil
         self.animation = nil
     end
 
-    self.texture:ClearAnchors()
-    MR.pinPool:ReleaseObject(self.textureKey)
-    self.textureKey = nil
-    self.texture = nil
+    self:ReleaseControls()
 
     if self.pointer ~= nil then
         self.pointer:ClearAnchors()
         MR.pointerPool:ReleaseObject(self.pointerKey)
         self.pointerKey = nil
         self.pointer = nil
-    end
-
-    if self.label ~= nil then
-        self.label:SetText("")
-        MR.pinLabelPool:ReleaseObject(self.labelKey)
-        self.labelKey = nil
-        self.label = nil
     end
 
     self.pin = nil

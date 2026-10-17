@@ -16,6 +16,10 @@ MapRadarPinBase = {}
 -- Meter coefficient of the current map, refreshed once per batch of pin updates instead of per pin
 local meterCoefficient, isMeterCalibrated = 0.005, false
 
+-- Pins to redraw while the player stands still (edge stacking easing, duplicate changes).
+-- Weak keys, so disposed pins drop out on their own.
+local dirtyPins = setmetatable({}, {__mode = "k"})
+
 -- ========================================================================================
 -- helper methods
 
@@ -52,7 +56,6 @@ end
 local EDGE_STACK_MAX_ROWS = 3 -- how many of its own diameters a pin can be pushed off the edge
 local EDGE_STACK_MAX_PASSES = 6 -- collision passes per pin (a push can land on the next placed pin)
 local EDGE_STACK_EASE = 0.3 -- part of the remaining offset applied per draw tick
-local EDGE_STACK_SETTLE_TICKS = 20 -- forced draw ticks after a layout change, so easing finishes while standing still
 local TWO_PI = 2 * pi
 
 -- Reused between passes to avoid table allocations
@@ -60,18 +63,10 @@ local edgePins = {}
 local edgeBuckets = {} -- bearing bucket -> pins already placed in it
 local edgeBucketSizes = {}
 
-local edgeSettleTicks = 0
 local hasEdgeOffsets = false
 
--- Quest and group pins claim the edge first, the rest follow from the closest
 local function compareEdgePins(a, b)
-    local aPriority = a.showAlways and 1 or 0
-    local bPriority = b.showAlways and 1 or 0
-    if aPriority ~= bPriority then
-        return aPriority > bPriority
-    end
-
-    return a.distance < b.distance
+    return a.edgeOrder < b.edgeOrder
 end
 
 local function collectEdgePins(pins, count)
@@ -79,7 +74,11 @@ local function collectEdgePins(pins, count)
         if radarPin.isOnEdge then
             count = count + 1
             edgePins[count] = radarPin
-        else
+
+            -- Quest and group pins claim the edge first, the rest follow from the closest
+            local distance = radarPin.distance
+            radarPin.edgeOrder = radarPin.showAlways and distance - 1e9 or distance
+        elseif radarPin.edgeTarget ~= 0 then
             radarPin.edgeTarget = 0
         end
     end
@@ -88,7 +87,10 @@ end
 
 local function resetEdgeTargets(pins)
     for _, radarPin in pairs(pins) do
-        radarPin.edgeTarget = 0
+        if radarPin.edgeTarget ~= 0 then
+            radarPin.edgeTarget = 0
+            dirtyPins[radarPin] = true
+        end
     end
 end
 
@@ -101,7 +103,6 @@ function MapRadarPinBase.StackEdgePins()
             resetEdgeTargets(MR.activePins)
             resetEdgeTargets(MR.customPinLayer)
             hasEdgeOffsets = false
-            edgeSettleTicks = EDGE_STACK_SETTLE_TICKS
         end
         return
     end
@@ -137,8 +138,6 @@ function MapRadarPinBase.StackEdgePins()
         edgeBuckets[b] = edgeBuckets[b] or {}
         edgeBucketSizes[b] = 0
     end
-
-    local isChanged = false
 
     for i = 1, count do
         local radarPin = edgePins[i]
@@ -192,16 +191,12 @@ function MapRadarPinBase.StackEdgePins()
         edgeBuckets[bucket][bucketSize] = radarPin
 
         if abs(target - radarPin.edgeTarget) > 0.5 then
-            isChanged = true
+            dirtyPins[radarPin] = true
         end
         if target ~= 0 then
             hasEdgeOffsets = true
         end
         radarPin.edgeTarget = target
-    end
-
-    if isChanged then
-        edgeSettleTicks = EDGE_STACK_SETTLE_TICKS
     end
 
     -- Drop references so disposed pins are not kept alive until the next pass
@@ -217,18 +212,136 @@ function MapRadarPinBase.StackEdgePins()
     end
 end
 
--- Call once per draw tick: true while edge offsets are still easing after a layout change
-function MapRadarPinBase.IsEdgeStackSettling()
-    if edgeSettleTicks > 0 then
-        edgeSettleTicks = edgeSettleTicks - 1
-        return true
+-- Draw tick while the player stands still: redraw only pins easing to a new edge offset or whose
+-- duplicate state changed, until they settle
+function MapRadarPinBase.UpdateDirtyPins(playerX, playerY, heading)
+    for radarPin in pairs(dirtyPins) do
+        if radarPin.texture == nil then
+            dirtyPins[radarPin] = nil -- disposed
+        else
+            radarPin:UpdatePin(playerX, playerY, heading, true)
+            if not radarPin.isOnEdge or abs(radarPin.edgeTarget - radarPin.edgeOffset) < 0.05 then
+                dirtyPins[radarPin] = nil
+            end
+        end
     end
-    return false
+end
+
+-- ========================================================================================
+-- Duplicates: pins with the same looking icon closer than DUPLICATE_DISTANCE (e.g. one POI added by
+-- several addons, or several quest conditions on one spot) are drawn once
+
+local DUPLICATE_DISTANCE = 10 -- meters
+
+-- Icons that look the same but come from different files: lowercase path part -> replacement
+local ICON_ALIASES = {
+    {"repeatablequest_", "quest_"} -- repeatableQuest_icon_door looks like quest_icon_door
+}
+
+-- Reused between passes to avoid table allocations
+local iconKeys = {} -- texture path -> key shared by icons that look the same
+local iconPins = {} -- icon key -> pins in range with it
+local iconPinCounts = {}
+
+local function getIconKey(texturePath)
+    local key = iconKeys[texturePath]
+    if key == nil then
+        key = texturePath:lower()
+        for _, alias in ipairs(ICON_ALIASES) do
+            key = key:gsub(alias[1], alias[2])
+        end
+        iconKeys[texturePath] = key
+    end
+    return key
+end
+
+-- Which of two duplicates stays drawn: quest pointer, then always shown pins, then lower key (stable)
+local function isPreferredDuplicate(a, b)
+    local aPriority = (a.pointer and 2 or 0) + (a.showAlways and 1 or 0)
+    local bPriority = (b.pointer and 2 or 0) + (b.showAlways and 1 or 0)
+    if aPriority ~= bPriority then
+        return aPriority > bPriority
+    end
+
+    local aKey, bKey = a.key, b.key
+    if type(aKey) == type(bKey) then
+        return aKey < bKey
+    end
+    return tostring(aKey) < tostring(bKey)
+end
+
+-- Marks isDuplicate on pins in range. Call after RefreshMeterCoefficient (pin positions are map coords).
+function MapRadarPinBase.MarkDuplicates(pins)
+    local maxDistance = MR.modeSettings.maxDistance
+
+    -- Group pins in range by icon; out of range ones are hidden anyway
+    for _, radarPin in pairs(pins) do
+        if radarPin.showAlways or radarPin.distance <= maxDistance then
+            local icon = getIconKey(radarPin.texturePath)
+            local group = iconPins[icon]
+            if group == nil then
+                group = {}
+                iconPins[icon] = group
+            end
+            local count = (iconPinCounts[icon] or 0) + 1
+            iconPinCounts[icon] = count
+            group[count] = radarPin
+
+            radarPin.wasDuplicate = radarPin.isDuplicate
+            radarPin.isDuplicate = false
+        else
+            radarPin.isDuplicate = false
+        end
+    end
+
+    local thresholdSquared = DUPLICATE_DISTANCE * meterCoefficient
+    thresholdSquared = thresholdSquared * thresholdSquared
+
+    for icon, group in pairs(iconPins) do
+        local count = iconPinCounts[icon]
+
+        for i = 1, count - 1 do
+            local a = group[i]
+            if not a.isDuplicate then
+                for j = i + 1, count do
+                    local b = group[j]
+                    if not b.isDuplicate then
+                        local dx, dy = a.x - b.x, a.y - b.y
+                        if dx * dx + dy * dy < thresholdSquared then
+                            if isPreferredDuplicate(a, b) then
+                                b.isDuplicate = true
+                            else
+                                a.isDuplicate = true
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Show or hide changed pins even while the player stands still, and drop references
+        -- so disposed pins are not kept alive until the next pass
+        for i = 1, count do
+            local radarPin = group[i]
+            if radarPin.isDuplicate ~= radarPin.wasDuplicate then
+                dirtyPins[radarPin] = true
+            end
+            group[i] = nil
+        end
+        iconPinCounts[icon] = 0
+    end
 end
 
 -- ========================================================================================
 -- MapRadarPinBase handling methods
 function MapRadarPinBase:SetHidden(flag)
+    -- Called on every draw tick, so only touch the controls when the state changes
+    if self.isHidden == flag then
+        return
+    end
+    self.isHidden = flag
+
     self.texture:SetHidden(flag)
     if self.label ~= nil then
         self.label:SetHidden(flag)
@@ -246,6 +359,12 @@ function MapRadarPinBase:SetVisibility(isCalibrated)
     -- Most pin types they should be visible only in certain range
     if not self.showAlways and distance > modeSettings.maxDistance then
         -- d(zo_strformat("Pin is not visible: <<1>>  <<2>> > <<3>>", self.key, self.distance, MapRadar.modeSettings.maxDistance))
+        self:SetHidden(true)
+        return false
+    end
+
+    -- Another pin with the same icon is drawn on this spot (see MarkDuplicates)
+    if self.isDuplicate then
         self:SetHidden(true)
         return false
     end
@@ -396,6 +515,7 @@ function MapRadarPinBase:New(key, x, y, showPointer)
     radarPin.isOnEdge = false
     radarPin.edgeOffset = 0
     radarPin.edgeTarget = 0
+    radarPin.isDuplicate = false
 
     radarPin:ApplyTexture()
     radarPin:ApplyTint()

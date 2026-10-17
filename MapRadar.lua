@@ -76,7 +76,7 @@ local getPlayerCameraHeading = GetPlayerCameraHeading
 local getMapPlayerPosition = GetMapPlayerPosition
 local pinManager = ZO_WorldMap_GetPinManager()
 local refreshMeterCoefficient -- set in initialize (MapRadarPinBase.lua loads after this file)
-local isEdgeStackSettling -- set in initialize
+local updateDirtyPins -- set in initialize
 
 local UIWidth, UIHeight = GuiRoot:GetDimensions()
 local playerPin = pinManager:GetPlayerPin()
@@ -112,6 +112,9 @@ local function registerMapPins()
             MR.activePins[key] = radarPin
         end
     end
+
+    -- Same icon on the same spot (e.g. added by several addons) is drawn once
+    MapRadarPinBase.MarkDuplicates(MR.activePins)
 end
 
 -- ==================================================================================================
@@ -171,11 +174,6 @@ local function mapUpdate()
     playerX = px
     playerY = py
 
-    -- Keep repositioning while edge stacking offsets ease to a new layout
-    if isEdgeStackSettling() then
-        hasPlayerMoved = true
-    end
-
     radarTexture:SetTextureRotation(-heading, 0.5, 0.5)
 
     -- One coefficient lookup per tick, shared by all pins
@@ -190,6 +188,9 @@ local function mapUpdate()
         for key, customPin in pairs(MR.customPinLayer) do
             customPin:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
         end
+    else
+        -- Standing still: only pins easing to a new edge stacking offset or with changed duplicate state
+        updateDirtyPins(playerX, playerY, heading)
     end
 end
 
@@ -234,7 +235,7 @@ local function initialize(eventType, addonName)
     SCENE_MANAGER:GetScene("hud"):AddFragment(fragment)
 
     refreshMeterCoefficient = MapRadarPinBase.RefreshMeterCoefficient
-    isEdgeStackSettling = MapRadarPinBase.IsEdgeStackSettling
+    updateDirtyPins = MapRadarPinBase.UpdateDirtyPins
 
     EVENT_MANAGER:RegisterForUpdate("MapRadar_OnUpdate", 30, MR.Profile("OnUpdate", mapUpdate))
     EVENT_MANAGER:RegisterForUpdate("MapRadar_PinRefresh", 200, MR.Profile("PinRefresh", registerMapPins))

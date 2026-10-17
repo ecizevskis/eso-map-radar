@@ -50,6 +50,16 @@ local visitedThisSession = {}
 local zoneData = MapRadarZoneData
 local worldScaleData = {}
 
+-- Built-in zone data value of a map, or nil. 0 is an unmeasured placeholder and counts as none:
+-- dividing by it breaks the radar, and treating it as known would stop the calibrator from measuring
+local function GetZoneValue(mapId)
+    local value = zoneData[mapId]
+    if value ~= nil and value > 0 then
+        return value
+    end
+    return nil
+end
+
 -- Defined after the coefficient calculation, used earlier when restoring stored points
 local UpdateTemporaryCoefficient
 
@@ -212,7 +222,7 @@ local function checkMapIdUpdated(mapId)
         -- Calibrator window is optional; position gathering also runs without it
         if dataForm ~= nil then
             local isCalibrated =
-                MapRadarAutoscaled[mapId] ~= nil or MapRadarZoneData[mapId] ~= nil or
+                MapRadarAutoscaled[mapId] ~= nil or GetZoneValue(mapId) ~= nil or
                 MapRadar.accountData.worldScaleData[mapId] ~= nil
             dataForm:SetColor(1, 1, isCalibrated and 1 or 0, 1)
 
@@ -607,7 +617,7 @@ local function SaveMapScaleCoefficient(mapId, finalCoefficient)
         MapRadar.accountData.worldScaleDataSimulated[mapId] = map1meterCoefficient
 
         -- Deviation vs the current baseline (zone data takes precedence, same order as the radar)
-        local origValue = zoneData[mapId] or MapRadar.accountData.worldScaleData[mapId]
+        local origValue = GetZoneValue(mapId) or MapRadar.accountData.worldScaleData[mapId]
         local diffStr = "n/a"
         if origValue ~= nil and origValue ~= 0 then
             diffStr = string.format("%+.1f%%", (map1meterCoefficient - origValue) / origValue * 100)
@@ -616,7 +626,7 @@ local function SaveMapScaleCoefficient(mapId, finalCoefficient)
         -- Also store as a real calibration when the map has neither zone data nor a calibration yet,
         -- so the radar can use the value without toggling simulation off. On zone data maps it would
         -- never be used, would be removed at the next load, and would hide the zone data baseline.
-        if zoneData[mapId] == nil and MapRadar.accountData.worldScaleData[mapId] == nil then
+        if GetZoneValue(mapId) == nil and MapRadar.accountData.worldScaleData[mapId] == nil then
             MapRadar.accountData.worldScaleData[mapId] = map1meterCoefficient
         end
 
@@ -816,7 +826,7 @@ local function RegisterMapCoordinateCollection()
 
             -- Zone data is the decided value, so only simulation mode collects on those maps
             local hasScaleData =
-                zoneData[mapId] ~= nil or MapRadarAutoscaled[mapId] ~= nil or
+                GetZoneValue(mapId) ~= nil or MapRadarAutoscaled[mapId] ~= nil or
                 MapRadar.accountData.worldScaleData[mapId] ~= nil
             local hasSimulatedScaleData = MapRadar.accountData.worldScaleDataSimulated[mapId] ~= nil
             if hasScaleData and (not MapRadar.config.calibrationSimulation or hasSimulatedScaleData) then
@@ -936,7 +946,7 @@ local function BuildScaleReportData()
 
     for mapId, simulatedValue in pairs(MapRadar.accountData.worldScaleDataSimulated) do
         -- Original value: built-in zone data takes precedence over user calibration (same order as the radar)
-        local origValue = zoneData[mapId] or MapRadar.accountData.worldScaleData[mapId]
+        local origValue = GetZoneValue(mapId) or MapRadar.accountData.worldScaleData[mapId]
         local name = zo_strformat("<<1>>", GetMapNameById(mapId))
 
         local diffStr = "n/a"
@@ -1225,7 +1235,7 @@ local function RemoveMapsCoveredByZoneData()
     local removedCalibrated, removedStored = 0, 0
 
     for mapId in pairs(calibratedMaps) do
-        if zoneData[mapId] ~= nil then
+        if GetZoneValue(mapId) ~= nil then
             calibratedMaps[mapId] = nil
             removedCalibrated = removedCalibrated + 1
         end
@@ -1234,7 +1244,7 @@ local function RemoveMapsCoveredByZoneData()
     -- Simulation mode keeps collecting on zone data maps to compare against them, so their points stay
     if not MapRadar.config.calibrationSimulation then
         for mapId in pairs(storedMaps) do
-            if zoneData[mapId] ~= nil then
+            if GetZoneValue(mapId) ~= nil then
                 storedMaps[mapId] = nil
                 removedStored = removedStored + 1
             end
@@ -1285,11 +1295,29 @@ local function CalibrateStoredMaps()
     end
 end
 
+-- Names of maps with a captured coefficient (calibrated or simulated) that zone data does not cover yet,
+-- so the map data app can add those maps when it imports the saved variables. Rebuilt on every load, so
+-- maps the zone data covers by now drop out.
+local function UpdateUnknownMapNames()
+    local accountData = MapRadar.accountData
+    local names = {}
+
+    for _, coefficients in ipairs({accountData.worldScaleData, accountData.worldScaleDataSimulated}) do
+        for mapId in pairs(coefficients) do
+            if GetZoneValue(mapId) == nil and not isSkippedMap(mapId) then
+                names[mapId] = zo_strformat("<<1>>", GetMapNameById(mapId))
+            end
+        end
+    end
+
+    accountData.unknownMapNames = names
+end
+
 -- ==================================================================================================
 -- Coefficient (map units per meter) for a map: hardcoded zone data first, then calibrated values, then the
 -- best temporary approximation (200 m, 100 m, 10 m). Second return is false for approximations; nil if none.
 local function GetMeterCoefficient(mapId)
-    local zoneValue = zoneData[mapId]
+    local zoneValue = GetZoneValue(mapId)
     if zoneValue ~= nil then
         return zoneValue, true
     end
@@ -1356,6 +1384,7 @@ CALLBACK_MANAGER:RegisterCallback(
         -- Before collection starts, so a cleaned or calibrated map is not restored into live collection
         RemoveMapsCoveredByZoneData()
         CalibrateStoredMaps()
+        UpdateUnknownMapNames()
 
         if MapRadar.config.showCalibrate then
             CreateCalibrationDataForm()

@@ -53,6 +53,10 @@ local function CreateInvokeAnalyzerDataForm()
         "PinCheck ms/s", function()
             return MapRadar.FormatProfile("PinCheck")
         end)
+    dataForm:AddStack(
+        "EdgeStack ms/s", function()
+            return MapRadar.FormatProfile("EdgeStack")
+        end)
 end
 
 local function MapRadar_InitInvokeAnalyzer()
@@ -104,6 +108,7 @@ local function EnableOrDisableAnalyzer()
                 MapRadar.ResetProfile("OnUpdate")
                 MapRadar.ResetProfile("PinRefresh")
                 MapRadar.ResetProfile("PinCheck")
+                MapRadar.ResetProfile("EdgeStack")
 
                 --[[
             local mapScrollHidden = MapRadar.getStrVal(ZO_WorldMapScroll:IsHidden())

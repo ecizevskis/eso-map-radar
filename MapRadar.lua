@@ -2,7 +2,7 @@ MapRadar = {
     pinPool = ZO_ControlPool:New("PinTemplate", MapRadarContainer, "Pin"),
     pointerPool = ZO_ControlPool:New("PointerTemplate", MapRadarContainer, "Pointer"),
     pinLabelPool = ZO_ControlPool:New("LabelTemplate", MapRadarContainer, "Distance"),
-    maxRadarDistance = 0, -- limit distance to keep icons on radar outer edge (is set in setOverlayMode())
+    maxRadarDistance = 0, -- radar radius in UI units, icons further out stay on the edge (is set in setOverlayMode())
     pinSize = 0, -- positionLabel = {},
     activePins = {},
     customPinLayer = {},
@@ -76,6 +76,7 @@ local getPlayerCameraHeading = GetPlayerCameraHeading
 local getMapPlayerPosition = GetMapPlayerPosition
 local pinManager = ZO_WorldMap_GetPinManager()
 local refreshMeterCoefficient -- set in initialize (MapRadarPinBase.lua loads after this file)
+local isEdgeStackSettling -- set in initialize
 
 local UIWidth, UIHeight = GuiRoot:GetDimensions()
 local playerPin = pinManager:GetPlayerPin()
@@ -170,6 +171,11 @@ local function mapUpdate()
     playerX = px
     playerY = py
 
+    -- Keep repositioning while edge stacking offsets ease to a new layout
+    if isEdgeStackSettling() then
+        hasPlayerMoved = true
+    end
+
     radarTexture:SetTextureRotation(-heading, 0.5, 0.5)
 
     -- One coefficient lookup per tick, shared by all pins
@@ -196,6 +202,14 @@ local function mapPinIntegrityCheck()
     end
 end
 
+local function stackEdgePins()
+    if sceneManager:IsShowing("worldMap") then
+        return -- Pins are not repositioned while map is opened
+    end
+
+    MapRadarPinBase.StackEdgePins()
+end
+
 -- ==================================================================================================
 -- Init / Load
 
@@ -220,10 +234,12 @@ local function initialize(eventType, addonName)
     SCENE_MANAGER:GetScene("hud"):AddFragment(fragment)
 
     refreshMeterCoefficient = MapRadarPinBase.RefreshMeterCoefficient
+    isEdgeStackSettling = MapRadarPinBase.IsEdgeStackSettling
 
     EVENT_MANAGER:RegisterForUpdate("MapRadar_OnUpdate", 30, MR.Profile("OnUpdate", mapUpdate))
     EVENT_MANAGER:RegisterForUpdate("MapRadar_PinRefresh", 200, MR.Profile("PinRefresh", registerMapPins))
     EVENT_MANAGER:RegisterForUpdate("MapRadar_PinCheck", 300, MR.Profile("PinCheck", mapPinIntegrityCheck))
+    EVENT_MANAGER:RegisterForUpdate("MapRadar_EdgeStack", 200, MR.Profile("EdgeStack", stackEdgePins))
 
     CALLBACK_MANAGER:RegisterCallback(
         "MapRadar_Reset",

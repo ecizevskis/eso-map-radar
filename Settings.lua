@@ -20,6 +20,7 @@ local function SettingsInit()
         isOverlayMode = false,
         radarSettings = {
             maxDistance = 800,
+            zoomRange = 110,
             showDistance = false,
             showPointers = false,
             showQuests = true,
@@ -37,10 +38,12 @@ local function SettingsInit()
             maxAlpha = 100,
             minScale = 60,
             maxScale = 100,
-            hideRadarTexture = false
+            hideRadarTexture = false,
+            stackEdgePins = true
         },
         overlaySettings = {
             maxDistance = 1200,
+            zoomRange = 540,
             showDistance = false,
             showPointers = false,
             showQuests = true,
@@ -57,7 +60,8 @@ local function SettingsInit()
             minAlpha = 40,
             maxAlpha = 100,
             minScale = 60,
-            maxScale = 100
+            maxScale = 100,
+            stackEdgePins = true
         },
         showSpeedometer = false,
         -- Debug
@@ -263,11 +267,26 @@ local function CreateModeSection(id, parent, title, config, w, h, customToggles)
         "maxDistance",
         "Max distance",
         "Set maximum distance for pin to be displayed in radar (Quest and Group pins ignore this)",
-        100,
+        300,
         30
     )
     maxDistanceSlider:SetAnchor(TOPLEFT, optionStack, BOTTOMLEFT, 0, 45)
     maxDistanceSlider:SetMinMaxStep(400, 2500, 50)
+
+    -- Zoom: meters shown at the radar edge
+    local zoomSlider =
+        MapRadarCommon.CreateSlider(
+        "$(parent)_zoomSlider",
+        control,
+        config,
+        "zoomRange",
+        "Zoom",
+        "Meters shown from the center to the edge. Lower zooms in, higher zooms out. Pins further away stay on the edge",
+        100,
+        30
+    )
+    zoomSlider:SetAnchor(TOPLEFT, maxDistanceSlider, TOPRIGHT)
+    zoomSlider:SetMinMaxStep(50, 2500, 10)
 
     -- Pin alpha sliders
     local minAlphaSlider =
@@ -414,13 +433,22 @@ local function CreateForm()
     local commonSection = CreateCommonSection(MapRadar_Settings, MapRadar.config)
     commonSection:SetAnchor(TOPLEFT, MapRadar_Settings, TOPLEFT, 30, 30)
 
+    local stackEdgeToggle = {
+        key = "stackEdgePins",
+        label = "Stack edge",
+        tooltip = "Pins beyond the edge push each other outward instead of overlapping. The closest pin of a stack stays on the edge (quest and group pins first)"
+    }
+
     local radarCustomToggles = {
         {
             key = "hideRadarTexture",
             label = "Hide texture",
             tooltip = "Hides radar texture in radar mode"
-        }
+        },
+        stackEdgeToggle
     }
+
+    local overlayCustomToggles = {stackEdgeToggle}
 
     local radarModeSection =
         CreateModeSection(
@@ -441,7 +469,8 @@ local function CreateForm()
         "Overlay mode settings",
         MapRadar.config.overlaySettings,
         500,
-        230
+        230,
+        overlayCustomToggles
     )
     overlayModeSection:SetAnchor(TOPLEFT, radarModeSection, BOTTOMLEFT)
 

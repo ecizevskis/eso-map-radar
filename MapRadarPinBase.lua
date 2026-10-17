@@ -6,7 +6,9 @@ local getMapMeterCoefficient = MapRadarWorldScale.GetMeterCoefficient -- WorldSc
 local MR = MapRadar -- MapRadar.lua loads first, so this is the final table
 local callbackManager = CALLBACK_MANAGER
 local zoStrformat = zo_strformat
-local sqrt, min, max, atan2, sin, cos = math.sqrt, math.min, math.max, math.atan2, math.sin, math.cos
+local sqrt, min, max, abs, floor = math.sqrt, math.min, math.max, math.abs, math.floor
+local atan2, asin, sin, cos, pi = math.atan2, math.asin, math.sin, math.cos, math.pi
+local tableSort = table.sort
 local CENTER = CENTER
 
 MapRadarPinBase = {}
@@ -45,6 +47,186 @@ function MapRadarPinBase.RefreshMeterCoefficient()
 end
 
 -- ========================================================================================
+-- Edge stacking: pins clamped to the radar edge push each other outward instead of overlapping
+
+local EDGE_STACK_MAX_ROWS = 3 -- how many of its own diameters a pin can be pushed off the edge
+local EDGE_STACK_MAX_PASSES = 6 -- collision passes per pin (a push can land on the next placed pin)
+local EDGE_STACK_EASE = 0.3 -- part of the remaining offset applied per draw tick
+local EDGE_STACK_SETTLE_TICKS = 20 -- forced draw ticks after a layout change, so easing finishes while standing still
+local TWO_PI = 2 * pi
+
+-- Reused between passes to avoid table allocations
+local edgePins = {}
+local edgeBuckets = {} -- bearing bucket -> pins already placed in it
+local edgeBucketSizes = {}
+
+local edgeSettleTicks = 0
+local hasEdgeOffsets = false
+
+-- Quest and group pins claim the edge first, the rest follow from the closest
+local function compareEdgePins(a, b)
+    local aPriority = a.showAlways and 1 or 0
+    local bPriority = b.showAlways and 1 or 0
+    if aPriority ~= bPriority then
+        return aPriority > bPriority
+    end
+
+    return a.distance < b.distance
+end
+
+local function collectEdgePins(pins, count)
+    for _, radarPin in pairs(pins) do
+        if radarPin.isOnEdge then
+            count = count + 1
+            edgePins[count] = radarPin
+        else
+            radarPin.edgeTarget = 0
+        end
+    end
+    return count
+end
+
+local function resetEdgeTargets(pins)
+    for _, radarPin in pairs(pins) do
+        radarPin.edgeTarget = 0
+    end
+end
+
+-- Recomputes edge stacking offsets (edgeTarget) from the pin state of the last draw tick.
+-- Overlaps depend only on bearing differences and distance order, not on camera heading,
+-- so this runs on a slow loop and the draw loop just eases each pin towards its target.
+function MapRadarPinBase.StackEdgePins()
+    if not MR.modeSettings.stackEdgePins then
+        if hasEdgeOffsets then
+            resetEdgeTargets(MR.activePins)
+            resetEdgeTargets(MR.customPinLayer)
+            hasEdgeOffsets = false
+            edgeSettleTicks = EDGE_STACK_SETTLE_TICKS
+        end
+        return
+    end
+
+    local count = collectEdgePins(MR.activePins, 0)
+    count = collectEdgePins(MR.customPinLayer, count)
+
+    hasEdgeOffsets = false
+    if count == 0 then
+        return
+    end
+
+    local radius = MR.maxRadarDistance
+    tableSort(edgePins, compareEdgePins)
+
+    -- Bucket by bearing so each pin is only checked against placed pins with a similar bearing.
+    -- Bucket width covers the widest overlap angle (largest pin on the edge; further out it only narrows).
+    local maxSize = 0
+    for i = 1, count do
+        maxSize = max(maxSize, edgePins[i].scaledSize)
+    end
+
+    local bucketCount = 1
+    if radius > maxSize then
+        bucketCount = floor(TWO_PI / (2 * asin(maxSize / (2 * radius))))
+        if bucketCount < 3 then
+            bucketCount = 1 -- neighbour buckets would wrap onto each other
+        end
+    end
+    local neighbourSpan = bucketCount > 1 and 1 or 0
+
+    for b = 1, bucketCount do
+        edgeBuckets[b] = edgeBuckets[b] or {}
+        edgeBucketSizes[b] = 0
+    end
+
+    local isChanged = false
+
+    for i = 1, count do
+        local radarPin = edgePins[i]
+        local bearing = radarPin.bearing
+        local ux, uy = sin(bearing), cos(bearing)
+        local size = radarPin.scaledSize
+        local maxOffset = EDGE_STACK_MAX_ROWS * size
+        local bucket = floor((bearing + pi) / TWO_PI * bucketCount) % bucketCount + 1
+
+        -- Slide along the bearing past every placed pin it overlaps, to the point where both just touch
+        local r = radius
+        local passes = 0
+        local isMoved = true
+        while isMoved and passes < EDGE_STACK_MAX_PASSES and r - radius < maxOffset do
+            isMoved = false
+            passes = passes + 1
+
+            for offset = -neighbourSpan, neighbourSpan do
+                local b = (bucket - 1 + offset) % bucketCount + 1
+                local placed = edgeBuckets[b]
+
+                for j = 1, edgeBucketSizes[b] do
+                    local other = placed[j]
+                    local ox, oy = other.edgeX, other.edgeY
+                    local touchDistance = (size + other.scaledSize) * 0.5
+                    local touchSquared = touchDistance * touchDistance
+                    local ddx, ddy = r * ux - ox, r * uy - oy
+
+                    if ddx * ddx + ddy * ddy + 0.01 < touchSquared then
+                        local along = ux * ox + uy * oy
+                        local acrossSquared = ox * ox + oy * oy - along * along
+                        r = along + sqrt(max(0, touchSquared - acrossSquared))
+                        isMoved = true
+                    end
+                end
+            end
+        end
+
+        -- Pins that do not fit stay overlapping on the outermost row
+        local target = r - radius
+        if target > maxOffset then
+            target = maxOffset
+        end
+
+        r = radius + target
+        radarPin.edgeX = r * ux
+        radarPin.edgeY = r * uy
+
+        local bucketSize = edgeBucketSizes[bucket] + 1
+        edgeBucketSizes[bucket] = bucketSize
+        edgeBuckets[bucket][bucketSize] = radarPin
+
+        if abs(target - radarPin.edgeTarget) > 0.5 then
+            isChanged = true
+        end
+        if target ~= 0 then
+            hasEdgeOffsets = true
+        end
+        radarPin.edgeTarget = target
+    end
+
+    if isChanged then
+        edgeSettleTicks = EDGE_STACK_SETTLE_TICKS
+    end
+
+    -- Drop references so disposed pins are not kept alive until the next pass
+    for i = 1, count do
+        edgePins[i] = nil
+    end
+    for b = 1, bucketCount do
+        local placed = edgeBuckets[b]
+        for j = 1, edgeBucketSizes[b] do
+            placed[j] = nil
+        end
+        edgeBucketSizes[b] = 0
+    end
+end
+
+-- Call once per draw tick: true while edge offsets are still easing after a layout change
+function MapRadarPinBase.IsEdgeStackSettling()
+    if edgeSettleTicks > 0 then
+        edgeSettleTicks = edgeSettleTicks - 1
+        return true
+    end
+    return false
+end
+
+-- ========================================================================================
 -- MapRadarPinBase handling methods
 function MapRadarPinBase:SetHidden(flag)
     self.texture:SetHidden(flag)
@@ -72,11 +254,11 @@ function MapRadarPinBase:SetVisibility(isCalibrated)
 
     local minAlpha = modeSettings.minAlpha / 100
     local maxAlpha = modeSettings.maxAlpha / 100
-    local maxRadarDistance = MR.maxRadarDistance
+    local zoomRange = modeSettings.zoomRange
 
     local alpha = maxAlpha
-    if distance > maxRadarDistance then
-        alpha = max(minAlpha, maxAlpha - (distance - maxRadarDistance) / maxRadarDistance)
+    if distance > zoomRange then
+        alpha = max(minAlpha, maxAlpha - (distance - zoomRange) / zoomRange)
     end
 
     self.texture:SetAlpha(alpha)
@@ -99,7 +281,7 @@ function MapRadarPinBase:SetPinDimensions(pinSize)
     local minScale = modeSettings.minScale / 100
     local maxScale = modeSettings.maxScale / 100
 
-    local distanceScale = max(minScale, maxScale - self.distance / MR.maxRadarDistance / 2)
+    local distanceScale = max(minScale, maxScale - self.distance / modeSettings.zoomRange / 2)
 
     self.scaledSize = self.size * distanceScale
     self.texture:SetDimensions(self.scaledSize, self.scaledSize)
@@ -134,13 +316,31 @@ function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
 
     -- Set visibility (hidden or transparency) and if not visible then stop processing further
     if not self:SetVisibility(isMeterCalibrated) then
+        self.isOnEdge = false
         return
     end
 
-    local radarDistance = min(MR.maxRadarDistance, self.distance)
+    -- Zoom range (meters from the center to the radar edge) converts meters to UI units
+    local maxRadarDistance = MR.maxRadarDistance
+    local radarDistance = self.distance * maxRadarDistance / MR.modeSettings.zoomRange
+
+    -- Beyond the radar edge pins are clamped to it and eased towards their edge stacking offset
+    local isOnEdge = radarDistance > maxRadarDistance
+    self.isOnEdge = isOnEdge
+    if isOnEdge then
+        local edgeOffset = self.edgeOffset + (self.edgeTarget - self.edgeOffset) * EDGE_STACK_EASE
+        self.edgeOffset = edgeOffset
+        radarDistance = maxRadarDistance + edgeOffset
+    else
+        self.edgeOffset = 0
+    end
+
+    -- Bearing on the map; edge stacking compares bearings, so it stays valid while the camera turns
+    local bearing = atan2(-dx, -dy)
+    self.bearing = bearing
 
     -- recalculate coordinates to apply rotation
-    local angle = atan2(-dx, -dy) - heading
+    local angle = bearing - heading
     dx = radarDistance * -sin(angle)
     dy = radarDistance * -cos(angle)
 
@@ -192,6 +392,10 @@ function MapRadarPinBase:New(key, x, y, showPointer)
 
     radarPin.x = x
     radarPin.y = y
+
+    radarPin.isOnEdge = false
+    radarPin.edgeOffset = 0
+    radarPin.edgeTarget = 0
 
     radarPin:ApplyTexture()
     radarPin:ApplyTint()

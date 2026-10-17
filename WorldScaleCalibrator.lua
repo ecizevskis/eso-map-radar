@@ -14,8 +14,9 @@ local ScaleData = {
     py = 0
 }
 
--- Auto-save triggers once the explored path spans this fraction of either full map diagonal
-local MIN_DIAGONAL_COVERAGE = 0.5
+-- Auto-save triggers once the explored path spans this fraction of the map across, down or along
+-- either diagonal (see GetCoverage)
+local MIN_COVERAGE = 0.5
 
 -- Relative gap (2%) between sorted coefficients that starts a new group / cluster
 local CLUSTER_TOLERANCE = 0.02
@@ -62,6 +63,41 @@ local function isSkippedMap(mapId)
     return SKIPPED_MAPS[mapId] ~= nil
 end
 
+-- Grows the explored extent (minX ... maxDiagDiff fields of the given table) by a map point.
+-- x + y grows top-left -> bottom-right, x - y grows bottom-left -> top-right
+local function ExtendCoverage(extent, mapX, mapY)
+    local diagSum = mapX + mapY
+    local diagDiff = mapX - mapY
+
+    if extent.minX == nil then
+        extent.minX, extent.maxX, extent.minY, extent.maxY = mapX, mapX, mapY, mapY
+        extent.minDiagSum, extent.maxDiagSum, extent.minDiagDiff, extent.maxDiagDiff = diagSum, diagSum, diagDiff, diagDiff
+        return
+    end
+
+    extent.minX, extent.maxX = math.min(extent.minX, mapX), math.max(extent.maxX, mapX)
+    extent.minY, extent.maxY = math.min(extent.minY, mapY), math.max(extent.maxY, mapY)
+    extent.minDiagSum, extent.maxDiagSum = math.min(extent.minDiagSum, diagSum), math.max(extent.maxDiagSum, diagSum)
+    extent.minDiagDiff, extent.maxDiagDiff = math.min(extent.minDiagDiff, diagDiff), math.max(extent.maxDiagDiff, diagDiff)
+end
+
+-- Explored fraction of the map along its best direction: across, down or either diagonal (diagonal
+-- values span 2 across the full map, so half the range). The diagonals alone fall short on maps whose
+-- walkable area does not reach the corners (e.g. map 807, a Daggerfall thieves den explored fully: just
+-- under 50% on both diagonals but 79% across), and one long baseline in any direction is enough for the scale.
+local function GetCoverage(extent)
+    if extent.minX == nil then
+        return 0
+    end
+
+    return math.max(
+        extent.maxX - extent.minX,
+        extent.maxY - extent.minY,
+        (extent.maxDiagSum - extent.minDiagSum) / 2,
+        (extent.maxDiagDiff - extent.minDiagDiff) / 2
+    )
+end
+
 -- Adds a point to the live map data unless its 10 m cell already has one; returns true when added
 local function AddPosition(mapId, mapX, mapY, worldX, worldY)
     local mapMatrix = mapCoordinateDataMatrix[mapId]
@@ -101,22 +137,8 @@ local function AddPosition(mapId, mapX, mapY, worldX, worldY)
         mapData.maxDistanceFromStart = distance
     end
 
-    -- Track the explored extent along each map diagonal (projection onto the diagonal):
-    -- x + y grows top-left -> bottom-right, x - y grows bottom-left -> top-right
-    local diagSum = mapX + mapY
-    local diagDiff = mapX - mapY
-    if mapData.minDiagSum == nil or diagSum < mapData.minDiagSum then
-        mapData.minDiagSum = diagSum
-    end
-    if mapData.maxDiagSum == nil or diagSum > mapData.maxDiagSum then
-        mapData.maxDiagSum = diagSum
-    end
-    if mapData.minDiagDiff == nil or diagDiff < mapData.minDiagDiff then
-        mapData.minDiagDiff = diagDiff
-    end
-    if mapData.maxDiagDiff == nil or diagDiff > mapData.maxDiagDiff then
-        mapData.maxDiagDiff = diagDiff
-    end
+    -- Track the explored extent for the auto-save coverage check
+    ExtendCoverage(mapData, mapX, mapY)
 
     return true
 end
@@ -836,19 +858,9 @@ local function RegisterMapCoordinateCollection()
                     dataForm.counterList:AddOrUpdateCounter(mapId, name, mapData.count)
                 end
 
-                -- Auto-save once the explored path spans enough of either diagonal, so moving
-                -- through any 3 map corners triggers on whichever diagonal they cover.
-                -- Both value ranges span 2 across the full map, so half the range is the coverage.
-                if not mapData.saved and mapData.count >= 3 then
-                    local coverageTopLeftToBottomRight = (mapData.maxDiagSum - mapData.minDiagSum) / 2
-                    local coverageBottomLeftToTopRight = (mapData.maxDiagDiff - mapData.minDiagDiff) / 2
-
-                    if
-                        coverageTopLeftToBottomRight >= MIN_DIAGONAL_COVERAGE or
-                            coverageBottomLeftToTopRight >= MIN_DIAGONAL_COVERAGE
-                     then
-                        autoSave(mapId)
-                    end
+                -- Auto-save once the explored path spans enough of the map in any direction
+                if not mapData.saved and mapData.count >= 3 and GetCoverage(mapData) >= MIN_COVERAGE then
+                    autoSave(mapId)
                 end
 
                 -- Until then, refine the radar's approximation at 10 m, 100 m and 200 m walked
@@ -1238,18 +1250,26 @@ local function RemoveMapsCoveredByZoneData()
     end
 end
 
--- Calibrates stored maps that collected enough points over earlier visits without reaching the coverage
--- auto-save; resolved maps get their coefficient saved and their stored points dropped
+-- Calibrates stored maps that collected enough points or coverage over earlier visits without the live
+-- auto-save firing (e.g. coverage rules changed since); resolved maps get their coefficient saved and
+-- their stored points dropped
 local function CalibrateStoredMaps()
     for mapId, stored in pairs(MapRadar.accountData.worldScaleDataUnresolved) do
         local count = stored.positions ~= nil and #stored.positions or 0
         local idleVisits = stored.idleVisits or 0
 
+        local extent = {}
+        for i = 1, count do
+            local p = stored.positions[i]
+            ExtendCoverage(extent, p[1], p[2])
+        end
+
+        local hasEnoughCoverage = count >= 3 and GetCoverage(extent) >= MIN_COVERAGE
         local hasEnoughPoints = count >= MIN_STORED_POINTS_FOR_CALIBRATION
         local isFullyExplored =
             count >= MIN_IDLE_POINTS_FOR_CALIBRATION and idleVisits >= MIN_IDLE_VISITS_FOR_CALIBRATION
 
-        if hasEnoughPoints or isFullyExplored then
+        if hasEnoughCoverage or hasEnoughPoints or isFullyExplored then
             local coefficient = CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
 
             if coefficient ~= nil then

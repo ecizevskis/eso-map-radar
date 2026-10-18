@@ -63,6 +63,9 @@ end
 -- Defined after the coefficient calculation, used earlier when restoring stored points
 local UpdateTemporaryCoefficient
 
+-- Defined with the pending calibration window, used earlier when gathering adds a point
+local RefreshPendingList
+
 -- Maps excluded from calibration and simulation (mapId -> name, name is just for reference)
 local SKIPPED_MAPS = {
     [27] = "Tamriel",
@@ -695,15 +698,16 @@ UpdateTemporaryCoefficient = function(mapId)
     end
 end
 
+-- Returns true when a coefficient was saved
 local function autoSave(mapId)
     local mapData = mapCoordinateData[mapId]
     if mapData == nil or mapData.saved then
-        return
+        return false
     end
 
     local finalCoefficient = CalculateMapCoefficient(mapData)
     if finalCoefficient == nil then
-        return
+        return false
     end
 
     SaveMapScaleCoefficient(mapId, finalCoefficient)
@@ -715,6 +719,8 @@ local function autoSave(mapId)
     if dataForm ~= nil then
         dataForm.counterList:RemoveCounter(mapId)
     end
+
+    return true
 end
 
 local function readPlayerData()
@@ -875,6 +881,8 @@ local function RegisterMapCoordinateCollection()
 
                 -- Until then, refine the radar's approximation at 10 m, 100 m and 200 m walked
                 UpdateTemporaryCoefficient(mapId)
+
+                RefreshPendingList()
             end
         end
     )
@@ -923,12 +931,14 @@ end
 -- Simulation vs. original scale data deviation report
 local reportList = nil
 
+-- Clicking a header sorts by it; Diff % sorts by size of the deviation, so descending puts the
+-- largest deviations either way at the top
 local REPORT_COLUMNS = {
-    {title = "MapId", width = 60},
-    {title = "Name", width = 320},
-    {title = "Orig", width = 120},
-    {title = "Auto", width = 120},
-    {title = "Diff %", width = 80}
+    {title = "MapId", width = 80, sortValue = function(item) return item.mapId end},
+    {title = "Name", width = 320, sortValue = function(item) return item.name end},
+    {title = "Orig", width = 120, sortValue = function(item) return item.origValue end},
+    {title = "Auto", width = 120, sortValue = function(item) return item.simulatedValue end},
+    {title = "Diff %", width = 80, sortValue = function(item) return item.absDiff >= 0 and item.absDiff or nil end}
 }
 
 -- Percent deviation at/above which a row is "too big" and floats to the top of the report
@@ -971,6 +981,9 @@ local function BuildScaleReportData()
             rows,
             {
                 mapId = mapId,
+                name = name,
+                origValue = origValue,
+                simulatedValue = simulatedValue,
                 absDiff = absDiff,
                 color = color,
                 values = {
@@ -1227,6 +1240,166 @@ local function ToggleCheckReport()
     SCENE_MANAGER:ShowTopLevel(checkList)
 end
 
+-- ==================================================================================================
+-- Pending calibration: maps with gathered points but no coefficient yet, each can be calculated now
+local pendingList = nil
+
+local PENDING_COLUMNS = {
+    {title = "MapId", width = 80, sortValue = function(item) return item.mapId end},
+    {title = "Name", width = 320, sortValue = function(item) return item.name end},
+    {title = "Points", width = 80, sortValue = function(item) return item.count end},
+    {title = "Coverage", width = 100, sortValue = function(item) return item.coverage end}
+}
+
+-- Live gathering data first (it includes the restored stored points), then stored points of maps
+-- not visited this session
+local function BuildPendingListData()
+    local rows = {}
+
+    local function addRow(mapId, count, coverage)
+        local name = zo_strformat("<<1>>", GetMapNameById(mapId))
+        table.insert(
+            rows,
+            {
+                mapId = mapId,
+                name = name,
+                count = count,
+                coverage = coverage,
+                values = {
+                    tostring(mapId),
+                    name,
+                    tostring(count),
+                    string.format("%d%%", math.floor(coverage * 100))
+                }
+            }
+        )
+    end
+
+    for mapId, mapData in pairs(mapCoordinateData) do
+        if not mapData.saved and mapData.count > 0 then
+            addRow(mapId, mapData.count, GetCoverage(mapData))
+        end
+    end
+
+    for mapId, stored in pairs(MapRadar.accountData.worldScaleDataUnresolved) do
+        local count = stored.positions ~= nil and #stored.positions or 0
+        if mapCoordinateData[mapId] == nil and count > 0 then
+            local extent = {}
+            for _, p in ipairs(stored.positions) do
+                ExtendCoverage(extent, p[1], p[2])
+            end
+            addRow(mapId, count, GetCoverage(extent))
+        end
+    end
+
+    table.sort(
+        rows,
+        function(a, b)
+            return a.mapId < b.mapId
+        end
+    )
+
+    return rows
+end
+
+RefreshPendingList = function()
+    if pendingList ~= nil and not pendingList:IsHidden() then
+        pendingList:SetData(BuildPendingListData(), true)
+    end
+end
+
+-- Calculates and saves a pending map's coefficient now, skipping the coverage and point count checks
+local function ForceCalibration(mapId)
+    local mapData = mapCoordinateData[mapId]
+    local stored = MapRadar.accountData.worldScaleDataUnresolved[mapId]
+    local name = zo_strformat("<<1>> (<<2>>)", GetMapNameById(mapId), mapId)
+
+    local saved
+    if mapData ~= nil then
+        -- Auto-saved while the dialog was open, nothing left to do
+        if mapData.saved then
+            RefreshPendingList()
+            return
+        end
+        saved = autoSave(mapId)
+    elseif stored ~= nil and stored.positions ~= nil then
+        local coefficient = CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
+        if coefficient ~= nil then
+            SaveMapScaleCoefficient(mapId, coefficient)
+            saved = true
+        end
+    end
+
+    if saved then
+        d("[Calibrator] Calculated coefficient for " .. name)
+    else
+        d("[Calibrator] Could not calculate " .. name .. ": not enough consistent points")
+    end
+
+    RefreshPendingList()
+    if reportList ~= nil and not reportList:IsHidden() then
+        reportList:SetData(BuildScaleReportData(), true)
+    end
+end
+
+local FORCE_CALIBRATION_DIALOG = "MAPRADAR_FORCE_CALIBRATION"
+ZO_Dialogs_RegisterCustomDialog(
+    FORCE_CALIBRATION_DIALOG,
+    {
+        title = {text = "Force Calibration"},
+        mainText = {
+            text = "Calculate the coefficient for <<1>> (<<2>>) from <<3>> points now?\n\nIts gathered points are dropped once the coefficient is saved."
+        },
+        buttons = {
+            {
+                text = SI_DIALOG_CONFIRM,
+                callback = function(dialog)
+                    ForceCalibration(dialog.data.mapId)
+                end
+            },
+            {
+                text = SI_DIALOG_CANCEL
+            }
+        }
+    }
+)
+
+local PENDING_ROW_ACTION = {
+    label = "Calc",
+    width = 70,
+    onClick = function(item)
+        ZO_Dialogs_ShowDialog(
+            FORCE_CALIBRATION_DIALOG,
+            {mapId = item.mapId},
+            {mainTextParams = {item.name, item.mapId, item.count}}
+        )
+    end
+}
+
+local function TogglePendingList()
+    if pendingList == nil then
+        pendingList =
+            MapRadarCommon.ReportList:New(
+            "Pending",
+            nil,
+            "Pending Calibration",
+            PENDING_COLUMNS,
+            20,
+            PENDING_ROW_ACTION
+        )
+        pendingList:SetAnchor(CENTER, GuiRoot, CENTER, 0, 0)
+        SCENE_MANAGER:RegisterTopLevel(pendingList, false)
+    end
+
+    if not pendingList:IsHidden() then
+        SCENE_MANAGER:HideTopLevel(pendingList)
+        return
+    end
+
+    pendingList:SetData(BuildPendingListData())
+    SCENE_MANAGER:ShowTopLevel(pendingList)
+end
+
 -- A new addon version may ship zone data for maps calibrated or collected so far. Zone data is the decided
 -- value and takes precedence, so those maps are dropped from the calibrated and stored collections.
 local function RemoveMapsCoveredByZoneData()
@@ -1421,6 +1594,10 @@ CALLBACK_MANAGER:RegisterCallback(
 
         if (args == "check") then
             ToggleCheckReport()
+        end
+
+        if (args == "pending") then
+            TogglePendingList()
         end
 
         if MapRadar.config.showCalibrate and dataForm == nil then

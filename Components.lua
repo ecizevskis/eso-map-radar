@@ -432,8 +432,45 @@ end
 
 -- ==================================================================================================
 -- Scrollable report list
--- columns: array of { title = "MapId", width = 60 }
+-- columns: array of { title = "MapId", width = 60, sortValue = function(item) return item.mapId end }
+-- sortValue (optional) makes the header clickable: first click sorts ascending, the next descending.
+-- Rows whose sort value is nil always go last.
 local ReportList = {}
+
+local SORT_ICON_UP = zo_iconFormatInheritColor("EsoUI/Art/Miscellaneous/list_sortheader_icon_sortup.dds", 16, 16)
+local SORT_ICON_DOWN = zo_iconFormatInheritColor("EsoUI/Art/Miscellaneous/list_sortheader_icon_sortdown.dds", 16, 16)
+
+-- Returns a copy of rows ordered by the column's sort value; the given order breaks ties
+local function sortRows(rows, col, ascending)
+    local sorted, order = {}, {}
+    for i, item in ipairs(rows) do
+        sorted[i] = item
+        order[item] = i
+    end
+
+    table.sort(
+        sorted,
+        function(a, b)
+            local va, vb = col.sortValue(a), col.sortValue(b)
+            if va ~= vb then
+                if va == nil then
+                    return false
+                end
+                if vb == nil then
+                    return true
+                end
+                if ascending then
+                    return va < vb
+                end
+                return va > vb
+            end
+            return order[a] < order[b]
+        end
+    )
+
+    return sorted
+end
+
 -- rowAction (optional): { label = "X", width = 60, onClick = function(item) end }
 -- adds a clickable button at the end of each populated row
 function ReportList:New(id, parent, title, columns, visibleRows, rowAction)
@@ -476,7 +513,10 @@ function ReportList:New(id, parent, title, columns, visibleRows, rowAction)
     control.columns = columns
     control.visibleRows = visibleRows
     control.offset = 0
-    control.data = {}
+    control.data = {}       -- rows in display order
+    control.sourceData = {} -- rows in the order given to SetData
+    control.sortColumn = nil
+    control.sortAscending = true
 
     -- Title
     local titleLabel = CreateLabel("$(parent)Title", control, title)
@@ -507,6 +547,29 @@ function ReportList:New(id, parent, title, columns, visibleRows, rowAction)
     for i, col in ipairs(columns) do
         headerCells[i]:SetText(col.title)
         headerCells[i]:SetColor(1, 0.85, 0.4, 1)
+
+        if col.sortValue then
+            headerCells[i]:SetMouseEnabled(true)
+            headerCells[i]:SetHandler(
+                "OnMouseUp",
+                function(self, button, upInside)
+                    if upInside and button == MOUSE_BUTTON_INDEX_LEFT then
+                        control:SortBy(i)
+                    end
+                end
+            )
+        end
+    end
+
+    -- Shows the sort direction arrow on the sorted column's header
+    control.UpdateHeader = function(self)
+        for i, col in ipairs(self.columns) do
+            local text = col.title
+            if self.sortColumn == i then
+                text = text .. " " .. (self.sortAscending and SORT_ICON_UP or SORT_ICON_DOWN)
+            end
+            headerCells[i]:SetText(text)
+        end
     end
 
     -- Data rows
@@ -598,10 +661,33 @@ function ReportList:New(id, parent, title, columns, visibleRows, rowAction)
         self:UpdateScrollbar()
     end
 
-    control.SetData = function(self, data)
-        self.data = data or {}
-        self.offset = 0
+    -- The chosen sort is kept, so refreshed data keeps the order picked in the header;
+    -- keepOffset also keeps the scroll position (live updates)
+    control.SetData = function(self, data, keepOffset)
+        self.sourceData = data or {}
+        if not keepOffset then
+            self.offset = 0
+        end
+        self:ApplySort()
+    end
+
+    control.ApplySort = function(self)
+        local col = self.columns[self.sortColumn]
+        self.data = col and sortRows(self.sourceData, col, self.sortAscending) or self.sourceData
+        self:UpdateHeader()
         self:Render()
+    end
+
+    -- Clicking the sorted column again flips the direction; another column starts ascending
+    control.SortBy = function(self, index)
+        if self.sortColumn == index then
+            self.sortAscending = not self.sortAscending
+        else
+            self.sortColumn = index
+            self.sortAscending = true
+        end
+        self.offset = 0
+        self:ApplySort()
     end
 
     control.Clear = function(self)

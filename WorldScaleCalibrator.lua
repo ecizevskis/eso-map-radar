@@ -546,13 +546,13 @@ local function EvaluateClusters(clusters)
         end
     end
 
-    -- All clusters deviate too much - skip zone entirely
+    -- All clusters deviate too much - skip zone entirely; second value tells the points disagree
     if maxDev > 0.25 then
         MapRadar.debug(
             "[EvaluateClusters] Zone skipped: clusters deviate too much (max <<1>>%)",
             string.format("%.1f", maxDev * 100)
         )
-        return nil
+        return nil, true
     end
 
     -- Moderate deviation - complicated zone with scaling, average all weighted by size
@@ -591,6 +591,8 @@ local function BuildCoefficientClusters(mapData)
     return GroupByCoefficient(groupCoefficients, CLUSTER_TOLERANCE)
 end
 
+-- Returns the coefficient, or nil plus true when the points disagree on the scale (nil alone when there is
+-- not enough data yet)
 local function CalculateMapCoefficient(mapData)
     local coefficientClusters = BuildCoefficientClusters(mapData)
     if coefficientClusters == nil then
@@ -693,16 +695,42 @@ UpdateTemporaryCoefficient = function(mapId)
     end
 end
 
--- Returns true when a coefficient was saved
+-- Drops a map's gathered points (live and stored) and approximations, so it is collected again from scratch.
+-- Used when a triggered calculation finds the points disagree on the scale: they likely mix in positions
+-- that don't belong to the map (e.g. an interior shown on its zone map)
+local function ClearMapData(mapId)
+    MapRadar.accountData.worldScaleDataUnresolved[mapId] = nil
+    temporaryScaleData[mapId] = nil
+
+    -- A live map gets empty data rather than none, since checkMapIdUpdated only creates it on a map change
+    if mapCoordinateData[mapId] ~= nil then
+        mapCoordinateData[mapId] = {
+            positions = {},
+            count = 0
+        }
+        mapCoordinateDataMatrix[mapId] = {}
+    end
+
+    if dataForm ~= nil then
+        dataForm.counterList:RemoveCounter(mapId)
+    end
+
+    MapRadar.debug("[Calibrator] Cleared map <<1>>: its points disagree on the scale, collecting again", mapId)
+end
+
+-- Returns true when a coefficient was saved; second value is true when the points were cleared instead
 local function autoSave(mapId)
     local mapData = mapCoordinateData[mapId]
     if mapData == nil or mapData.saved then
         return false
     end
 
-    local finalCoefficient = CalculateMapCoefficient(mapData)
+    local finalCoefficient, isInconsistent = CalculateMapCoefficient(mapData)
     if finalCoefficient == nil then
-        return false
+        if isInconsistent then
+            ClearMapData(mapId)
+        end
+        return false, isInconsistent
     end
 
     SaveMapScaleCoefficient(mapId, finalCoefficient)
@@ -1297,24 +1325,29 @@ local function ForceCalibration(mapId)
     local stored = MapRadar.accountData.worldScaleDataUnresolved[mapId]
     local name = zo_strformat("<<1>> (<<2>>)", GetMapNameById(mapId), mapId)
 
-    local saved
+    local saved, cleared
     if mapData ~= nil then
         -- Auto-saved while the dialog was open, nothing left to do
         if mapData.saved then
             RefreshPendingList()
             return
         end
-        saved = autoSave(mapId)
+        saved, cleared = autoSave(mapId)
     elseif stored ~= nil and stored.positions ~= nil then
-        local coefficient = CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
+        local coefficient, isInconsistent = CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
         if coefficient ~= nil then
             SaveMapScaleCoefficient(mapId, coefficient)
             saved = true
+        elseif isInconsistent then
+            ClearMapData(mapId)
+            cleared = true
         end
     end
 
     if saved then
         d("[Calibrator] Calculated coefficient for " .. name)
+    elseif cleared then
+        d("[Calibrator] Could not calculate " .. name .. ": its points disagree on the scale, cleared to collect again")
     else
         d("[Calibrator] Could not calculate " .. name .. ": not enough consistent points")
     end
@@ -1331,7 +1364,7 @@ ZO_Dialogs_RegisterCustomDialog(
     {
         title = {text = "Force Calibration"},
         mainText = {
-            text = "Calculate the coefficient for <<1>> (<<2>>) from <<3>> points now?\n\nIts gathered points are dropped once the coefficient is saved."
+            text = "Calculate the coefficient for <<1>> (<<2>>) from <<3>> points now?\n\nIts gathered points are dropped once the coefficient is saved, or cleared to collect again if they disagree on the scale."
         },
         buttons = {
             {
@@ -1435,7 +1468,8 @@ local function CalibrateStoredMaps()
             count >= MIN_IDLE_POINTS_FOR_CALIBRATION and idleVisits >= MIN_IDLE_VISITS_FOR_CALIBRATION
 
         if hasEnoughCoverage or hasEnoughPoints or isFullyExplored then
-            local coefficient = CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
+            local coefficient, isInconsistent =
+                CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
 
             if coefficient ~= nil then
                 MapRadar.debug(
@@ -1445,6 +1479,8 @@ local function CalibrateStoredMaps()
                     idleVisits
                 )
                 SaveMapScaleCoefficient(mapId, coefficient)
+            elseif isInconsistent then
+                ClearMapData(mapId)
             end
         end
     end

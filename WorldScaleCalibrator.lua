@@ -76,14 +76,11 @@ local function isSkippedMap(mapId)
     return SKIPPED_MAPS[mapId] ~= nil
 end
 
--- Player opted in to share measured map data (account-wide setting). Sharing measures in simulation mode,
--- so maps that have zone data are measured too while the radar keeps using its own values
-local function IsSharingEnabled()
-    return MapRadar.accountData.shareCalibrationData == true
-end
-
-local function IsSimulationEnabled()
-    return MapRadar.config.calibrationSimulation or IsSharingEnabled()
+-- Maps in Autoscaled.lua ship a zone data value measured by players, so they are not measured again.
+-- In a later release ZoneData.lua will hold this itself and Autoscaled.lua will be gone; this check
+-- will then read zone data instead.
+local function IsMeasuredByPlayers(mapId)
+    return MapRadarAutoscaled[mapId] ~= nil
 end
 
 -- Grows the explored extent (minX ... maxDiagDiff fields of the given table) by a map point.
@@ -618,29 +615,25 @@ end
 local function SaveMapScaleCoefficient(mapId, finalCoefficient)
     local map1meterCoefficient = 100 / finalCoefficient
 
-    if IsSimulationEnabled() then
-        MapRadar.accountData.worldScaleDataSimulated[mapId] = map1meterCoefficient
+    -- Every measurement is kept as simulated, the set that is compared and shared; the radar never reads it
+    MapRadar.accountData.worldScaleDataSimulated[mapId] = map1meterCoefficient
 
-        -- Deviation vs the current baseline (zone data takes precedence, same order as the radar)
-        local origValue = GetZoneValue(mapId) or MapRadar.accountData.worldScaleData[mapId]
-        local diffStr = "n/a"
-        if origValue ~= nil and origValue ~= 0 then
-            diffStr = string.format("%+.1f%%", (map1meterCoefficient - origValue) / origValue * 100)
-        end
-
-        -- Also store as a real calibration when the map has neither zone data nor a calibration yet,
-        -- so the radar can use the value without toggling simulation off. On zone data maps it would
-        -- never be used, would be removed at the next load, and would hide the zone data baseline.
-        if GetZoneValue(mapId) == nil and MapRadar.accountData.worldScaleData[mapId] == nil then
-            MapRadar.accountData.worldScaleData[mapId] = map1meterCoefficient
-        end
-
-        local mapName = zo_strformat("<<1>>", GetMapNameById(mapId))
-        MapRadar.debug("[Calibrator] Saved simulated coefficient for <<1>> (<<2>>) diff <<3>>", mapName, mapId, diffStr)
-    else
-        MapRadar.accountData.worldScaleData[mapId] = map1meterCoefficient
-        MapRadar.debug("[Calibrator] Saved coefficient for map <<1>>", mapId)
+    -- Deviation vs the current baseline (zone data takes precedence, same order as the radar)
+    local origValue = GetZoneValue(mapId) or MapRadar.accountData.worldScaleData[mapId]
+    local diffStr = "n/a"
+    if origValue ~= nil and origValue ~= 0 then
+        diffStr = string.format("%+.1f%%", (map1meterCoefficient - origValue) / origValue * 100)
     end
+
+    -- Also store as a real calibration when the map has neither zone data nor a calibration yet, so the
+    -- radar uses the value. On zone data maps it would never be used, would be removed at the next load,
+    -- and would hide the zone data baseline.
+    if GetZoneValue(mapId) == nil and MapRadar.accountData.worldScaleData[mapId] == nil then
+        MapRadar.accountData.worldScaleData[mapId] = map1meterCoefficient
+    end
+
+    local mapName = zo_strformat("<<1>>", GetMapNameById(mapId))
+    MapRadar.debug("[Calibrator] Saved simulated coefficient for <<1>> (<<2>>) diff <<3>>", mapName, mapId, diffStr)
 
     -- Coefficient resolved, so any stored raw data kept for recalc attempts is no longer needed
     if MapRadar.accountData.worldScaleDataUnresolved[mapId] ~= nil then
@@ -821,13 +814,10 @@ local function RegisterMapCoordinateCollection()
 
             local mapId = getCurrentMapId()
 
-            -- Zone data is the decided value, so only simulation mode collects on those maps
-            local hasScaleData =
-                GetZoneValue(mapId) ~= nil or MapRadarAutoscaled[mapId] ~= nil or
-                MapRadar.accountData.worldScaleData[mapId] ~= nil
-            local hasSimulatedScaleData = MapRadar.accountData.worldScaleDataSimulated[mapId] ~= nil
-            if hasScaleData and (not IsSimulationEnabled() or hasSimulatedScaleData) then
-                return -- do not gather position data for world scaled maps
+            -- Every map is measured once per account, zone data maps too (the radar keeps the zone value);
+            -- maps whose zone data was already measured by players are skipped
+            if MapRadar.accountData.worldScaleDataSimulated[mapId] ~= nil or IsMeasuredByPlayers(mapId) then
+                return
             end
 
             local mapX, mapY, heading, isShownInCurrentMap = getMapPlayerPosition("player")
@@ -879,11 +869,12 @@ local function RegisterMapCoordinateCollection()
     )
 end
 
--- Position gathering runs independently of the calibrator window. While calibration is being
--- tested it follows the window toggle, and players who share their map data gather all the time.
--- Return true here to gather on unscaled maps for everyone.
+-- Position gathering runs for every player, independently of the calibrator window. Maps without a value
+-- get approximations and then a measured value instead of the default guess; on zone data maps the result
+-- is only kept for comparing and sharing. Sending results needs the player's consent (DataSharing.lua).
+-- Return MapRadar.config.showCalibrate here to gather only while the calibrator window is shown.
 local function IsCollectionEnabled()
-    return MapRadar.config.showCalibrate or IsSharingEnabled()
+    return true
 end
 
 local function EnableOrDisableCollection()
@@ -1406,19 +1397,18 @@ local function RemoveMapsCoveredByZoneData()
         end
     end
 
-    -- Simulation mode keeps collecting on zone data maps to compare against them, so their points stay
-    if not IsSimulationEnabled() then
-        for mapId in pairs(storedMaps) do
-            if GetZoneValue(mapId) ~= nil then
-                storedMaps[mapId] = nil
-                removedStored = removedStored + 1
-            end
+    -- Zone data maps are still measured, so their points stay; maps measured by players are not, so
+    -- their points would never be used
+    for mapId in pairs(storedMaps) do
+        if IsMeasuredByPlayers(mapId) then
+            storedMaps[mapId] = nil
+            removedStored = removedStored + 1
         end
     end
 
     if removedCalibrated > 0 or removedStored > 0 then
         MapRadar.debug(
-            "[Calibrator] Removed <<1>> calibrated and <<2>> stored maps now covered by zone data",
+            "[Calibrator] Removed <<1>> calibrated maps now covered by zone data and <<2>> stored maps measured by players",
             removedCalibrated,
             removedStored
         )
@@ -1557,9 +1547,6 @@ CALLBACK_MANAGER:RegisterCallback(
 
         EnableOrDisableCalibrator()
         EnableOrDisableCollection()
-
-        -- The settings window toggles data sharing, which starts or stops gathering
-        CALLBACK_MANAGER:RegisterCallback("MapRadar_Reset", EnableOrDisableCollection)
     end
 )
 

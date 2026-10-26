@@ -2,7 +2,7 @@ local HarvestMapFilterProfile = {}
 
 local function SettingsInit()
     local accountDefaults = {
-        -- Opt-in: measure map scales while playing and keep the results to send to the author
+        -- Opt-in: consent to send the map scales measured while playing to the author
         shareCalibrationData = false
     }
     MapRadar.accountData = ZO_SavedVars:NewAccountWide("MapRadar_Data", 1, nil, accountDefaults)
@@ -70,8 +70,7 @@ local function SettingsInit()
         -- Debug
         showDebug = false,
         showCalibrate = false,
-        showAnalyzer = false,
-        calibrationSimulation = false
+        showAnalyzer = false
     }
 
     MapRadar.config = ZO_SavedVars:NewCharacterIdSettings("MapRadar_Data", 1, nil, defaults)
@@ -181,7 +180,7 @@ local function CreateCommonSection(parent, config)
         MapRadar.accountData,
         "shareCalibrationData",
         "Share map data",
-        "Measure map scales while you play, to help improve MapRadar's map data. Results are kept in SavedVariables\\MapRadar.lua for you to send to the author. The radar keeps using its built-in values, and nothing is sent automatically"
+        "Allow MapRadar to send the map scales it measures while you play to the author, to help improve its map data. Results are linked to your account name. Without this, measurements only stay on your computer"
     )
     shareDataCbx:SetAnchor(TOPLEFT, showSpeedCbx, TOPRIGHT)
 

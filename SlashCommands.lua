@@ -26,7 +26,6 @@ local function slashCommands(args)
         names = {MR, "showPinNames", "Show names"},
         para = {MR, "showPinParams", "Show params"},
         debug = {MR.config, "showDebug", "Show Debug"},
-        simulate = {MR.config, "calibrationSimulation", "Simulate mode"},
         calibrate = {MR.config, "showCalibrate", "Show calibrate"},
         analyzer = {MR.config, "showAnalyzer", "Show analyzer"},
         speed = {MR.config, "showSpeedometer", "Show Speedometer"}
@@ -39,9 +38,11 @@ local function slashCommands(args)
 
     if args == "recalibrate" then
         -- Discards a bad auto-calibration so collection and auto-save run again for this map
-        -- (zone data still takes precedence on maps that have it)
+        -- (zone data still takes precedence on maps that have it); the simulated value goes too,
+        -- since a map that has one is not measured again
         local mapId = GetCurrentMapId()
         MapRadar.accountData.worldScaleData[mapId] = nil
+        MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
         d("Recalibrating mapId: " .. mapId)
     end
 

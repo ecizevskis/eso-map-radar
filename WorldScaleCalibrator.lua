@@ -42,6 +42,14 @@ local MIN_STORED_POINTS_FOR_CALIBRATION = 100
 local MIN_IDLE_VISITS_FOR_CALIBRATION = 3
 local MIN_IDLE_POINTS_FOR_CALIBRATION = 8
 
+-- Rooms too small for 3 distinct 10 m cells only ever yield 2 points; they are calculated from those 2 at
+-- load after this many visits in a row added no new point
+local MIN_IDLE_VISITS_FOR_TWO_POINTS = 5
+
+-- Shortest world distance (cm) between 2 points for a calculation from just those 2. A cell keeps the first
+-- position seen in it, so the 2 points can sit on both sides of a cell edge, too close for a precise scale
+local MIN_TWO_POINT_WORLD_DISTANCE = 500
+
 -- Maps whose visit was already counted this session (one count per session)
 local visitedThisSession = {}
 
@@ -591,9 +599,25 @@ local function BuildCoefficientClusters(mapData)
     return GroupByCoefficient(groupCoefficients, CLUSTER_TOLERANCE)
 end
 
+-- Scale from just 2 points (world cm per map unit, like the calculation below); nil when they are too close
+local function CalculateTwoPointCoefficient(a, b)
+    local worldDistance = zoDistance(a.worldX, a.worldY, b.worldX, b.worldY)
+    local mapDistance = zoDistance(a.mapX, a.mapY, b.mapX, b.mapY)
+    if worldDistance < MIN_TWO_POINT_WORLD_DISTANCE or mapDistance == 0 then
+        return nil
+    end
+    return worldDistance / mapDistance
+end
+
 -- Returns the coefficient, or nil plus true when the points disagree on the scale (nil alone when there is
 -- not enough data yet)
 local function CalculateMapCoefficient(mapData)
+    -- The transform is linear, so 2 points far enough apart give the scale too (small rooms only ever yield
+    -- 2 points); there are just no other points to check them against
+    if mapData.positions ~= nil and #mapData.positions == 2 then
+        return CalculateTwoPointCoefficient(mapData.positions[1], mapData.positions[2])
+    end
+
     local coefficientClusters = BuildCoefficientClusters(mapData)
     if coefficientClusters == nil then
         return nil
@@ -1466,8 +1490,9 @@ local function CalibrateStoredMaps()
         local hasEnoughPoints = count >= MIN_STORED_POINTS_FOR_CALIBRATION
         local isFullyExplored =
             count >= MIN_IDLE_POINTS_FOR_CALIBRATION and idleVisits >= MIN_IDLE_VISITS_FOR_CALIBRATION
+        local isTwoPointRoom = count == 2 and idleVisits >= MIN_IDLE_VISITS_FOR_TWO_POINTS
 
-        if hasEnoughCoverage or hasEnoughPoints or isFullyExplored then
+        if hasEnoughCoverage or hasEnoughPoints or isFullyExplored or isTwoPointRoom then
             local coefficient, isInconsistent =
                 CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
 

@@ -1,0 +1,64 @@
+# MapRadar
+
+ESO addon: a radar or screen overlay of map pins. It converts map positions to metres with one scale coefficient per map: `ZoneData.lua` ships the values, and `WorldScaleCalibrator.lua` measures them while the player moves.
+
+- **Branch:** `refactor_scale_calc` (release 2.0.0). `main` is still 1.3.6.
+- **Drafts and plans:** `D:\DEV\draft\MapRadar\`
+  - 0002: calibration run plan
+  - 0003: data sharing and message format v1
+  - 0004: release checklist with full design notes
+- **Calibration comparisons and the map DB:** the `/esoscale` skill.
+
+## Release 2.0.0 checklist
+
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Nothing below is implemented yet; the user decides when to start each item.
+
+**State at `a14fe0d`:**
+- Every player measures every map except those in `Autoscaled.lua`.
+- Results go to `worldScaleDataSimulated`. Maps with no value also get a real calibration.
+- Points that disagree are cleared, and rooms with only 2 points calibrate.
+- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent only. Nothing is sent yet.
+- `BitPacking.lua` has the packing writer and reader.
+- Nothing from 2026-10-26 has been tested in game.
+
+1. **Packing plus one mail per mailbox opening, with a chat message**
+   - [ ] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).
+   - [ ] Which maps to send: simulated value, else the real calibration. Skip maps in `Autoscaled.lua` and maps already sent with the same ×10¹⁰ value.
+   - [ ] Up to 69 maps per mail. Send once per mailbox opening, only with consent, to the collector account for this megaserver.
+   - [ ] Chat line on success, failure and no answer (about 10 s). Record sent maps with `MarkMapsSent`.
+   - [ ] Tests in the Lua VM, and an in-game test of `SendMail` with the inbox open.
+   - Open: which collector account to use on each megaserver (EU, NA).
+1a. **Ask players once (popup)**
+   - [ ] A dialog after a loading screen, only at a safe moment (not in combat, a trial, a dungeon, Cyrodiil or a battleground). Buttons Share and No thanks.
+   - [ ] The answer goes to `shareCalibrationData`, and `shareAsked = true`. **Asked once, never again for now.** Escape counts as asked, with sharing off.
+   - [ ] Skip it if sharing is already on or developer mode is on.
+   - [ ] `/mr resetask` (for testing) clears `shareAsked` and turns sharing off.
+   - [ ] Refresh the settings checkbox when the window opens. Test gamepad mode.
+2. **Developer mode (collector account)**
+   - [ ] `/mr devmode`, account-wide. On mailbox open, read "MapRadar map data" mails not yet saved, one at a time.
+   - [ ] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Don't delete mails yet.
+   - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
+3. **Quality info with every result**
+   - [ ] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
+   - [ ] Addon version constant.
+   - [ ] `worldScaleDataInfo[mapId] = {engine, api, points, coverage, how}` from every calculation trigger. The coefficient tables stay plain numbers. Remove an info entry wherever its simulated value is removed.
+   - [ ] One mail per engine and API version.
+4. **Performance**
+   - [ ] Measure `MapRadar_SaveMapCoordinates` with `Profiler.lua`. Consider skipping approximations on zone data maps.
+5. **In-game test of everything**
+   - [ ] Reload with no errors; the share setting and `/mr share`; collection with the calibrator window closed; `/mr pending` (2 points), `/mr recalibrate`, `/mr report`.
+6. **Brewery check. Deadline 2026-11-04, when the Witches Festival ends.**
+   - [ ] In Olyve's Brewery: `/script local _,_,_,s = GetMapPlayerPosition("player") d(GetCurrentMapId(), s)`. If it shows `true`, add a guard.
+7. **Zone data sync**
+   - [ ] Autoscale maps missing from `ZoneData.lua`: 821, 1284, 1285, 1426, 1427, 1510, 2790, 2867. Find out why the export skipped them.
+   - [ ] Add 1898 Gloomreach (0.0019121649).
+8. **Leftovers**
+   - [ ] Remove 0-point stored records at load.
+   - [ ] Fix the pending notes in `compare-simulated.ps1`.
+9. **Release**
+   - [ ] Check the live API version against 101051.
+   - [ ] Decide on `Profiler.lua` and `InvokeAnalyzer.lua`.
+   - [ ] README and ESOUI changelog.
+   - [ ] Pull request to `main`, tag `v2.0.0`, package. Leave `CLAUDE.md` out of the zip.
+
+**Later:** group dungeon checks, format v2, and a URL or export option for other megaservers.

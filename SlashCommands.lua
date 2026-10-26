@@ -19,8 +19,9 @@ local function slashCommands(args)
     end
 
     -- Simple on/off toggles: arg -> { container, key, label }.
-    -- Built here rather than at module scope because MR.config only exists after init.
+    -- Built here rather than at module scope because MR.config and MR.accountData only exist after init.
     local toggles = {
+        share = {MR.accountData, "shareCalibrationData", "Share map data"},
         all = {MR, "showAllPins", "Show all pins"},
         names = {MR, "showPinNames", "Show names"},
         para = {MR, "showPinParams", "Show params"},

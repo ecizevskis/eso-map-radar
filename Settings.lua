@@ -1,7 +1,10 @@
 local HarvestMapFilterProfile = {}
 
 local function SettingsInit()
-    local accountDefaults = {}
+    local accountDefaults = {
+        -- Opt-in: measure map scales while playing and keep the results to send to the author
+        shareCalibrationData = false
+    }
     MapRadar.accountData = ZO_SavedVars:NewAccountWide("MapRadar_Data", 1, nil, accountDefaults)
 
     local defaults = {
@@ -169,6 +172,18 @@ local function CreateCommonSection(parent, config)
         "Show speed widget"
     )
     showSpeedCbx:SetAnchor(TOPLEFT, sectionDivider, BOTTOMLEFT)
+
+    -- Account-wide like the measured data itself, so it applies to every character
+    local shareDataCbx =
+        MapRadarCommon.CreateToggle(
+        "$(parent)_shareDataCbx",
+        control,
+        MapRadar.accountData,
+        "shareCalibrationData",
+        "Share map data",
+        "Measure map scales while you play, to help improve MapRadar's map data. Results are kept in SavedVariables\\MapRadar.lua for you to send to the author. The radar keeps using its built-in values, and nothing is sent automatically"
+    )
+    shareDataCbx:SetAnchor(TOPLEFT, showSpeedCbx, TOPRIGHT)
 
     -- CALLBACK_MANAGER:FireCallbacks("OnMapRadarSlashCommand")
 

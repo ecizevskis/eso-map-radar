@@ -76,6 +76,16 @@ local function isSkippedMap(mapId)
     return SKIPPED_MAPS[mapId] ~= nil
 end
 
+-- Player opted in to share measured map data (account-wide setting). Sharing measures in simulation mode,
+-- so maps that have zone data are measured too while the radar keeps using its own values
+local function IsSharingEnabled()
+    return MapRadar.accountData.shareCalibrationData == true
+end
+
+local function IsSimulationEnabled()
+    return MapRadar.config.calibrationSimulation or IsSharingEnabled()
+end
+
 -- Grows the explored extent (minX ... maxDiagDiff fields of the given table) by a map point.
 -- x + y grows top-left -> bottom-right, x - y grows bottom-left -> top-right
 local function ExtendCoverage(extent, mapX, mapY)
@@ -616,7 +626,7 @@ end
 local function SaveMapScaleCoefficient(mapId, finalCoefficient)
     local map1meterCoefficient = 100 / finalCoefficient
 
-    if MapRadar.config.calibrationSimulation then
+    if IsSimulationEnabled() then
         MapRadar.accountData.worldScaleDataSimulated[mapId] = map1meterCoefficient
 
         -- Deviation vs the current baseline (zone data takes precedence, same order as the radar)
@@ -835,7 +845,7 @@ local function RegisterMapCoordinateCollection()
                 GetZoneValue(mapId) ~= nil or MapRadarAutoscaled[mapId] ~= nil or
                 MapRadar.accountData.worldScaleData[mapId] ~= nil
             local hasSimulatedScaleData = MapRadar.accountData.worldScaleDataSimulated[mapId] ~= nil
-            if hasScaleData and (not MapRadar.config.calibrationSimulation or hasSimulatedScaleData) then
+            if hasScaleData and (not IsSimulationEnabled() or hasSimulatedScaleData) then
                 return -- do not gather position data for world scaled maps
             end
 
@@ -889,9 +899,10 @@ local function RegisterMapCoordinateCollection()
 end
 
 -- Position gathering runs independently of the calibrator window. While calibration is being
--- tested it follows the window toggle; return true here to gather on unscaled maps all the time.
+-- tested it follows the window toggle, and players who share their map data gather all the time.
+-- Return true here to gather on unscaled maps for everyone.
 local function IsCollectionEnabled()
-    return MapRadar.config.showCalibrate
+    return MapRadar.config.showCalibrate or IsSharingEnabled()
 end
 
 local function EnableOrDisableCollection()
@@ -1415,7 +1426,7 @@ local function RemoveMapsCoveredByZoneData()
     end
 
     -- Simulation mode keeps collecting on zone data maps to compare against them, so their points stay
-    if not MapRadar.config.calibrationSimulation then
+    if not IsSimulationEnabled() then
         for mapId in pairs(storedMaps) do
             if GetZoneValue(mapId) ~= nil then
                 storedMaps[mapId] = nil
@@ -1565,6 +1576,9 @@ CALLBACK_MANAGER:RegisterCallback(
 
         EnableOrDisableCalibrator()
         EnableOrDisableCollection()
+
+        -- The settings window toggles data sharing, which starts or stops gathering
+        CALLBACK_MANAGER:RegisterCallback("MapRadar_Reset", EnableOrDisableCollection)
     end
 )
 

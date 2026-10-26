@@ -18,6 +18,7 @@ ZoneData.lua
 
 InvokeAnalyzer.lua
 WorldScaleCalibrator.lua
+DataSharing.lua
 
 MapRadar.lua
 SlashCommands.lua

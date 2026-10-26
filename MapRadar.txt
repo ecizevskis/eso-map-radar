@@ -10,6 +10,7 @@ MapRadar.xml
 Bindings.xml
 
 Components.lua
+BitPacking.lua
 
 PinTypeNames.lua
 Settings.lua

@@ -238,14 +238,6 @@ local function checkMapIdUpdated(mapId)
                 MapRadarAutoscaled[mapId] ~= nil or GetZoneValue(mapId) ~= nil or
                 MapRadar.accountData.worldScaleData[mapId] ~= nil
             dataForm:SetColor(1, 1, isCalibrated and 1 or 0, 1)
-
-            if dataForm.autoscaleLabel then
-                local isAutoscaled = MapRadarAutoscaled[mapId] ~= nil
-                local isInSavedVars = MapRadar.accountData.worldScaleData[mapId] ~= nil
-                local showLabel = isAutoscaled or not isInSavedVars
-                dataForm.autoscaleLabel:SetHidden(not showLabel)
-                dataForm.autoscaleLabel:SetColor(1, 1, isAutoscaled and 1 or 0, 1)
-            end
         end
 
         if (mapCoordinateData[mapId] == nil) then
@@ -810,17 +802,6 @@ local function CreateCalibrationDataForm()
             return zo_strformat("<<1>>  <<2>>  <<3>>", ScaleData.rwx, ScaleData.rwz, ScaleData.rwy)
         end
     )
-
-    dataForm:AddLabel(
-        "AUTOSCALE",
-        function()
-            return "AUTOSCALE"
-        end
-    )
-    local autoscaleIndex = table.maxn(dataForm.labels)
-    dataForm.autoscaleLabel = dataForm.labels[autoscaleIndex].control
-    dataForm.autoscaleLabel:SetColor(1, 1, 0, 1)
-    dataForm.autoscaleLabel:SetHidden(true)
 
     -- Counter list
     dataForm.counterList = MapRadarCommon.CounterList:New("WorldCalibrateCounterList", MapRadarContainer)

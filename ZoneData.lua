@@ -86,12 +86,12 @@ MapRadarZoneData = { -- Based on MapId
     [1143] = 0.002221235, -- Elden Hollow II
     [1146] = 0.0022908458, -- Elden Hollow II - Portal Miniboss
     [1147] = 0.0023649049, -- Elden Hollow II - Portal Mainboss
-    [1717] = 0.0025323616, -- Lair of Maarselok - Tenmar Mountain Valley
-    [1718] = 0.0021091002, -- Lair of Maarselok - Path of the Rising Sun
-    [1720] = 0.0025202426, -- Lair of Maarselok - Ruins of Magrus's Ascent
-    [1722] = 0.0027316486, -- Lair of Maarselok - Ruins of Magrus's Ascent
-    [1723] = 0.0018964983, -- Lair of Maarselok - Noon Ray's Path
-    [1724] = 0.0018995892, -- Lair of Maarselok - Azureblight Summit
+    [1717] = 0.0024058996, -- Lair of Maarselok - Tenmar Mountain Valley
+    [1718] = 0.0020098709, -- Lair of Maarselok - Path of the Rising Sun
+    [1720] = 0.0025228807, -- Lair of Maarselok - Ruins of Magrus's Ascent
+    [1722] = 0.0027593197, -- Lair of Maarselok - Ruins of Magrus's Ascent
+    [1723] = 0.0019957906, -- Lair of Maarselok - Noon Ray's Path
+    [1724] = 0.0019968068, -- Lair of Maarselok - Azureblight Summit
 
     -- Greenshade
     [278] = 0.0026536905, -- Rulanyil's Fall

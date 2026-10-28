@@ -11,7 +11,7 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Only item 1a is coded so far; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1 and 1a are coded so far; the user decides when to start each item.
 
 **State at `a14fe0d`:**
 - Every player measures every map except those in `Autoscaled.lua`.
@@ -21,12 +21,13 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 - `BitPacking.lua` has the packing writer and reader.
 - Nothing from 2026-10-26 has been tested in game.
 
-1. **Packing plus one mail per mailbox opening, with a chat message**
-   - [ ] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).
-   - [ ] Which maps to send: simulated value, else the real calibration. Skip maps in `Autoscaled.lua` and maps already sent with the same ×10¹⁰ value.
-   - [ ] Up to 69 maps per mail. Send once per mailbox opening, only with consent, to the collector account for this megaserver.
-   - [ ] Chat line on success, failure and no answer (about 10 s). Record sent maps with `MarkMapsSent`.
-   - [ ] Tests in the Lua VM, and an in-game test of `SendMail` with the inbox open.
+1. **Packing plus one mail per mailbox opening, with a chat message**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
+   - [x] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).
+   - [x] Which maps to send: simulated value, else the real calibration. Skip maps in `Autoscaled.lua` and maps already sent with the same ×10¹⁰ value.
+   - [x] Up to 69 maps per mail. Send once per mailbox opening, only with consent, to the collector account for this megaserver.
+   - [x] Chat line on success, failure and no answer (about 10 s). Record sent maps with `MarkMapsSent`.
+   - [x] Tests in the Lua VM.
+   - [ ] In-game test of `SendMail` with the inbox open (needs a second account: you can't mail yourself).
    - Collector: `@awamani` on both EU and NA (decided 2026-10-28), keyed by `GetWorldName()`.
 1a. **Ask players once (popup)**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
    - [x] A dialog 2 s after a loading screen, only at a safe moment (not in combat, a trial, a dungeon, Cyrodiil or a battleground). Buttons "Agree to share" and "No thanks".
@@ -41,7 +42,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
 3. **Quality info with every result**
    - [ ] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
-   - [ ] Addon version constant.
+   - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).
    - [ ] `worldScaleDataInfo[mapId] = {engine, api, points, coverage, how}` from every calculation trigger. The coefficient tables stay plain numbers. Remove an info entry wherever its simulated value is removed.
    - [ ] One mail per engine and API version.
 4. **Performance**

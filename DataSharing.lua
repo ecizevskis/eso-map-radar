@@ -10,16 +10,18 @@ local function MarkMapsSent(sentValues)
     end
 end
 
+local IsMeasuredByPlayers = MapRadarWorldScale.IsMeasuredByPlayers -- WorldScaleCalibrator.lua loads first
+
 -- Maps listed in Autoscaled.lua ship a zone data value measured by players, so the results sent for
 -- them have been merged and need no more tracking.
--- In a later release ZoneData.lua will hold this itself and Autoscaled.lua will be gone; this check
+-- In a later release ZoneData.lua will hold this itself and Autoscaled.lua will be gone; the check
 -- will then read zone data instead.
 local function RemoveSentMapsMerged()
     local sent = MapRadar.accountData.worldScaleDataSent
     local removed = 0
 
     for mapId in pairs(sent) do
-        if MapRadarAutoscaled[mapId] ~= nil then
+        if IsMeasuredByPlayers(mapId) then
             sent[mapId] = nil
             removed = removed + 1
         end
@@ -28,6 +30,285 @@ local function RemoveSentMapsMerged()
     if removed > 0 then
         MapRadar.debug("[Sharing] Removed <<1>> sent maps now merged into zone data", removed)
     end
+end
+
+-- ==================================================================================================
+-- Message format v1 (draft 0003): the fields packed with BitPacking.lua, then a 2-character checksum.
+-- One field table drives both the encoder and the decoder, so they can't drift apart
+
+local FORMAT_VERSION = 1
+
+-- Keep in step with "## Version" in MapRadar.txt
+local ADDON_VERSION = {major = 2, minor = 0, patch = 0}
+
+-- {name, bits}, in the order written. 0 means "unknown" in every quality field
+local HEADER_FIELDS = {
+    {"format", 6},
+    {"engine", 6}, -- calibrator version that measured the maps
+    {"api", 12}, -- game API version when measured, minus 100000
+    {"addonMajor", 4},
+    {"addonMinor", 6},
+    {"addonPatch", 6},
+    {"contributor", 30}, -- hash of the account name
+    {"mapCount", 8}
+}
+
+local MAP_FIELDS = {
+    {"mapId", 13},
+    {"coefficient", 29}, -- x 10^10, rounded
+    {"how", 3}, -- how it was calculated
+    {"points", 7}, -- capped at 127
+    {"coverage", 7} -- percent
+}
+
+local MAX_MAP_ID = 2 ^ 13 - 1
+local MAX_SCALED_COEFFICIENT = 2 ^ 29 - 1
+
+local function SumBits(fields)
+    local total = 0
+    for _, field in ipairs(fields) do
+        total = total + field[2]
+    end
+    return total
+end
+
+-- The game's mail body limit if it has one, otherwise the 700 characters assumed in draft 0003.
+-- 69 maps fit in 700 characters
+local MAIL_BODY_LIMIT = MAIL_MAX_BODY_CHARACTERS or 700
+local MAPS_PER_MAIL =
+    math.min(2 ^ 8 - 1, math.floor(((MAIL_BODY_LIMIT - 2) * 6 - SumBits(HEADER_FIELDS)) / SumBits(MAP_FIELDS)))
+
+-- Coefficients are sent as whole numbers x 10^10, the 10 decimals SavedVariables keep
+local function ScaleCoefficient(coefficient)
+    return math.floor(coefficient * 1e10 + 0.5)
+end
+
+-- 30-bit hash of the account name: the same on every character and PC, so a resend replaces earlier results
+local function ContributorId(displayName)
+    local hash = 0
+    for i = 1, #displayName do
+        hash = (hash * 31 + displayName:byte(i)) % 2 ^ 30
+    end
+    return hash
+end
+
+local function WriteFields(writer, fields, values)
+    for _, field in ipairs(fields) do
+        writer:Write(values[field[1]], field[2])
+    end
+end
+
+local function ReadFields(reader, fields)
+    local values = {}
+    for _, field in ipairs(fields) do
+        local value = reader:Read(field[2])
+        if value == nil then
+            return nil
+        end
+        values[field[1]] = value
+    end
+    return values
+end
+
+-- header holds the HEADER_FIELDS values; mapCount is set here. maps is a list of MAP_FIELDS values
+local function EncodeMessage(header, maps)
+    header.mapCount = #maps
+
+    local writer = MapRadarBitPacking.NewWriter()
+    WriteFields(writer, HEADER_FIELDS, header)
+    for _, map in ipairs(maps) do
+        WriteFields(writer, MAP_FIELDS, map)
+    end
+
+    local text = writer:Finish()
+    return text .. MapRadarBitPacking.Checksum(text)
+end
+
+-- Returns header, maps; nil when the checksum fails, the format is unknown or the message is cut off
+local function DecodeMessage(message)
+    local text, checksum = message:sub(1, -3), message:sub(-2)
+    if #message < 3 or MapRadarBitPacking.Checksum(text) ~= checksum then
+        return nil
+    end
+
+    local reader = MapRadarBitPacking.NewReader(text)
+    local header = ReadFields(reader, HEADER_FIELDS)
+    if header == nil or header.format ~= FORMAT_VERSION then
+        return nil
+    end
+
+    local maps = {}
+    for i = 1, header.mapCount do
+        maps[i] = ReadFields(reader, MAP_FIELDS)
+        if maps[i] == nil then
+            return nil
+        end
+    end
+    return header, maps
+end
+
+-- ==================================================================================================
+-- Sending: one mail each time the player opens their mailbox, only with consent, with a chat line on the result
+
+-- The collector account on each megaserver; mail doesn't cross megaservers
+local COLLECTORS = {
+    ["EU Megaserver"] = "@awamani",
+    ["NA Megaserver"] = "@awamani"
+}
+
+local MAIL_SUBJECT = "MapRadar map data"
+local SEND_EVENT_NAMESPACE = "MapRadar_ShareSend"
+local SEND_TIMEOUT_MS = 10000
+
+local hasTriedThisOpening = false
+local pendingSend = nil -- the mail in flight: {values = mapId -> coefficient, count, remaining, recipient}
+
+-- Maps with a result not sent yet, by map ID: the simulated value, otherwise the real calibration.
+-- Skips maps in Autoscaled.lua, maps already sent with the same value, and values the format can't hold
+local function CollectUnsentMaps()
+    local accountData = MapRadar.accountData
+    local sent = accountData.worldScaleDataSent
+
+    local values = {}
+    for mapId, coefficient in pairs(accountData.worldScaleData) do
+        values[mapId] = coefficient
+    end
+    for mapId, coefficient in pairs(accountData.worldScaleDataSimulated) do
+        values[mapId] = coefficient
+    end
+
+    local maps = {}
+    for mapId, coefficient in pairs(values) do
+        local scaled = ScaleCoefficient(coefficient)
+        local fits = mapId >= 1 and mapId <= MAX_MAP_ID and scaled >= 1 and scaled <= MAX_SCALED_COEFFICIENT
+        -- Compared as whole numbers: a value read back from SavedVariables isn't the same double
+        local isSent = sent[mapId] ~= nil and ScaleCoefficient(sent[mapId]) == scaled
+
+        if fits and not isSent and not IsMeasuredByPlayers(mapId) then
+            maps[#maps + 1] = {
+                mapId = mapId,
+                coefficient = scaled,
+                how = 0,
+                points = 0,
+                coverage = 0,
+                value = coefficient
+            }
+        end
+    end
+
+    table.sort(
+        maps,
+        function(a, b)
+            return a.mapId < b.mapId
+        end
+    )
+    return maps
+end
+
+local function OnSendTimeout(send)
+    if pendingSend == send then
+        pendingSend = nil
+        d("MapRadar: no answer to the map data mail, trying again next time you open your mailbox")
+    end
+end
+
+local function SendMapData()
+    if not MapRadar.accountData.shareCalibrationData then
+        return
+    end
+
+    local recipient = COLLECTORS[GetWorldName()]
+    local displayName = GetDisplayName()
+    if recipient == nil or displayName == nil or displayName == "" then
+        MapRadar.debug("[Sharing] No collector account for <<1>>", GetWorldName())
+        return
+    end
+
+    -- Mail can't be sent to your own account
+    if recipient:lower() == displayName:lower() then
+        MapRadar.debug("[Sharing] Not sending: this is the collector account")
+        return
+    end
+
+    local maps = CollectUnsentMaps()
+    if #maps == 0 then
+        return
+    end
+
+    local batch, values = {}, {}
+    for i = 1, math.min(#maps, MAPS_PER_MAIL) do
+        batch[i] = maps[i]
+        values[maps[i].mapId] = maps[i].value
+    end
+
+    -- Engine and API version stay 0 (unknown) until quality info is saved with each result
+    local header = {
+        format = FORMAT_VERSION,
+        engine = 0,
+        api = 0,
+        addonMajor = ADDON_VERSION.major,
+        addonMinor = ADDON_VERSION.minor,
+        addonPatch = ADDON_VERSION.patch,
+        contributor = ContributorId(displayName)
+    }
+
+    local send = {values = values, count = #batch, remaining = #maps - #batch, recipient = recipient}
+    pendingSend = send
+    SendMail(recipient, MAIL_SUBJECT, EncodeMessage(header, batch))
+    zo_callLater(
+        function()
+            OnSendTimeout(send)
+        end,
+        SEND_TIMEOUT_MS
+    )
+end
+
+local function OnMailboxOpened()
+    if hasTriedThisOpening or pendingSend ~= nil then
+        return
+    end
+    hasTriedThisOpening = true
+    SendMapData()
+end
+
+local function OnMailboxClosed()
+    hasTriedThisOpening = false
+end
+
+local function OnMailSent()
+    -- Nothing of ours in flight: it's the player's own mail
+    if pendingSend == nil then
+        return
+    end
+
+    local send = pendingSend
+    pendingSend = nil
+    MarkMapsSent(send.values)
+
+    local line =
+        string.format(
+        "MapRadar: shared %d map %s with %s",
+        send.count,
+        send.count == 1 and "result" or "results",
+        send.recipient
+    )
+    if send.remaining > 0 then
+        line = line .. string.format(", %d more next time you open your mailbox", send.remaining)
+    end
+    d(line)
+end
+
+local function OnMailSendFailed(_, reason)
+    if pendingSend == nil then
+        return
+    end
+    pendingSend = nil
+
+    local reasonText = GetString("SI_SENDMAILRESULT", reason)
+    if reasonText == nil or reasonText == "" then
+        reasonText = tostring(reason)
+    end
+    d("MapRadar: the map data mail failed (" .. reasonText .. "), trying again next time you open your mailbox")
 end
 
 -- ==================================================================================================
@@ -132,6 +413,11 @@ CALLBACK_MANAGER:RegisterCallback(
 
         RemoveSentMapsMerged()
 
+        EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_OPEN_MAILBOX, OnMailboxOpened)
+        EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_CLOSE_MAILBOX, OnMailboxClosed)
+        EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_SEND_SUCCESS, OnMailSent)
+        EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_SEND_FAILED, OnMailSendFailed)
+
         if not MapRadar.accountData.shareAsked then
             EVENT_MANAGER:RegisterForEvent(SHARE_ASK_EVENT_NAMESPACE, EVENT_PLAYER_ACTIVATED, OnPlayerActivated)
         end
@@ -152,5 +438,9 @@ CALLBACK_MANAGER:RegisterCallback(
 )
 
 MapRadarDataSharing = {
-    MarkMapsSent = MarkMapsSent
+    MarkMapsSent = MarkMapsSent,
+    -- For tests, an in-game check and the import side
+    Encode = EncodeMessage,
+    Decode = DecodeMessage,
+    ContributorId = ContributorId
 }

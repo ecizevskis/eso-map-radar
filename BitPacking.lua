@@ -76,7 +76,23 @@ local function NewBitReader(text)
     return reader
 end
 
+-- Fletcher-style checksum over the 6-bit digits of the text, as 2 characters. It detects any single changed
+-- character and two swapped neighbours. nil on a character outside the alphabet
+local function Checksum(text)
+    local a, b = 0, 0
+    for pos = 1, #text do
+        local digit = DIGITS[text:sub(pos, pos)]
+        if digit == nil then
+            return nil
+        end
+        a = (a + digit) % 64
+        b = (b + a) % 64
+    end
+    return CHARS[a] .. CHARS[b]
+end
+
 MapRadarBitPacking = {
     NewWriter = NewBitWriter,
-    NewReader = NewBitReader
+    NewReader = NewBitReader,
+    Checksum = Checksum
 }

@@ -1559,7 +1559,8 @@ end
 -- Own global table (MapRadar.lua recreates the MapRadar table after this file loads), so consumers
 -- loaded later can keep the function in a local instead of looking it up on every call
 MapRadarWorldScale = {
-    GetMeterCoefficient = GetMeterCoefficient
+    GetMeterCoefficient = GetMeterCoefficient,
+    IsMeasuredByPlayers = IsMeasuredByPlayers
 }
 
 CALLBACK_MANAGER:RegisterCallback(

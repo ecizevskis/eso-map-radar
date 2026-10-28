@@ -163,17 +163,27 @@ local SEND_TIMEOUT_MS = 10000
 local hasTriedThisOpening = false
 local pendingSend = nil -- the mail in flight: {values = mapId -> coefficient, count, remaining, recipient}
 
--- Maps with a result not sent yet, by map ID: the simulated value, otherwise the real calibration.
--- Skips maps in Autoscaled.lua, maps already sent with the same value, and values the format can't hold
+-- A saved quality value as a field: 0 (unknown) when it is missing or doesn't fit
+local function QualityField(value, max)
+    if value == nil or value < 0 or value > max then
+        return 0
+    end
+    return value
+end
+
+-- Maps with a result not sent yet: the simulated value, otherwise the real calibration, with the quality
+-- info saved for it. Skips maps in Autoscaled.lua, maps already sent with the same value, and values the
+-- format can't hold. Sorted by engine and API version, then map ID, so each version's maps are together
 local function CollectUnsentMaps()
     local accountData = MapRadar.accountData
     local sent = accountData.worldScaleDataSent
+    local simulated = accountData.worldScaleDataSimulated
 
     local values = {}
     for mapId, coefficient in pairs(accountData.worldScaleData) do
         values[mapId] = coefficient
     end
-    for mapId, coefficient in pairs(accountData.worldScaleDataSimulated) do
+    for mapId, coefficient in pairs(simulated) do
         values[mapId] = coefficient
     end
 
@@ -185,12 +195,17 @@ local function CollectUnsentMaps()
         local isSent = sent[mapId] ~= nil and ScaleCoefficient(sent[mapId]) == scaled
 
         if fits and not isSent and not IsMeasuredByPlayers(mapId) then
+            -- The info describes the simulated value; a real calibration sent in its place goes out as unknown
+            local info = simulated[mapId] ~= nil and accountData.worldScaleDataInfo[mapId] or {}
+
             maps[#maps + 1] = {
                 mapId = mapId,
                 coefficient = scaled,
-                how = 0,
-                points = 0,
-                coverage = 0,
+                how = QualityField(info.how, 2 ^ 3 - 1),
+                points = math.min(info.points or 0, 2 ^ 7 - 1), -- 127 = "127 or more"
+                coverage = math.min(info.coverage or 0, 100),
+                engine = QualityField(info.engine, 2 ^ 6 - 1),
+                api = QualityField(info.api and info.api - 100000, 2 ^ 12 - 1),
                 value = coefficient
             }
         end
@@ -199,6 +214,12 @@ local function CollectUnsentMaps()
     table.sort(
         maps,
         function(a, b)
+            if a.engine ~= b.engine then
+                return a.engine < b.engine
+            end
+            if a.api ~= b.api then
+                return a.api < b.api
+            end
             return a.mapId < b.mapId
         end
     )
@@ -235,17 +256,21 @@ local function SendMapData()
         return
     end
 
+    -- The header carries one engine and API version, so a mail never mixes them; the others go next time
+    local first = maps[1]
     local batch, values = {}, {}
-    for i = 1, math.min(#maps, MAPS_PER_MAIL) do
-        batch[i] = maps[i]
-        values[maps[i].mapId] = maps[i].value
+    for _, map in ipairs(maps) do
+        if #batch == MAPS_PER_MAIL or map.engine ~= first.engine or map.api ~= first.api then
+            break
+        end
+        batch[#batch + 1] = map
+        values[map.mapId] = map.value
     end
 
-    -- Engine and API version stay 0 (unknown) until quality info is saved with each result
     local header = {
         format = FORMAT_VERSION,
-        engine = 0,
-        api = 0,
+        engine = first.engine,
+        api = first.api,
         addonMajor = ADDON_VERSION.major,
         addonMinor = ADDON_VERSION.minor,
         addonPatch = ADDON_VERSION.patch,

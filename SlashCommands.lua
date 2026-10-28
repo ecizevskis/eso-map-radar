@@ -43,6 +43,7 @@ local function slashCommands(args)
         local mapId = GetCurrentMapId()
         MapRadar.accountData.worldScaleData[mapId] = nil
         MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
+        MapRadar.accountData.worldScaleDataInfo[mapId] = nil
         d("Recalibrating mapId: " .. mapId)
     end
 

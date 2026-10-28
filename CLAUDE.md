@@ -11,7 +11,7 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1 and 1a are coded so far; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a and 3 are coded so far; the user decides when to start each item.
 
 **State at `a14fe0d`:**
 - Every player measures every map except those in `Autoscaled.lua`.
@@ -40,11 +40,12 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] `/mr devmode`, account-wide. On mailbox open, read "MapRadar map data" mails not yet saved, one at a time.
    - [ ] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Don't delete mails yet.
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
-3. **Quality info with every result**
-   - [ ] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
+3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
+   - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).
-   - [ ] `worldScaleDataInfo[mapId] = {engine, api, points, coverage, how}` from every calculation trigger. The coefficient tables stay plain numbers. Remove an info entry wherever its simulated value is removed.
-   - [ ] One mail per engine and API version.
+   - [x] `worldScaleDataInfo[mapId] = {engine, api, points, coverage, how}` from every calculation trigger. The coefficient tables stay plain numbers. Remove an info entry wherever its simulated value is removed.
+   - [x] One mail per engine and API version.
+   - Open: after a future engine increase, keep older results (suggested) or clear them so maps are measured again.
 4. **Performance**
    - [ ] Measure `MapRadar_SaveMapCoordinates` with `Profiler.lua`. Consider skipping approximations on zone data maps.
 5. **In-game test of everything**

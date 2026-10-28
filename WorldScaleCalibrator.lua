@@ -50,6 +50,23 @@ local MIN_IDLE_VISITS_FOR_TWO_POINTS = 5
 -- position seen in it, so the 2 points can sit on both sides of a cell edge, too close for a precise scale
 local MIN_TWO_POINT_WORLD_DISTANCE = 500
 
+-- Version of the calculation, saved with each coefficient and sent with shared results. Increase it whenever
+-- a saved value could come out differently: the calculation (grouping, baselines, EvaluateClusters and its
+-- 15% and 25% limits, the two-point calculation), the thresholds above or the trigger rules. Not for UI,
+-- sharing or radar changes.
+--   1: as released in 2.0.0
+local ENGINE_VERSION = 1
+
+-- How a coefficient was calculated, saved with it (0, unknown, is for values saved before this existed)
+local HOW_CALCULATED = {
+    LIVE = 1, -- auto-saved during play, coverage reached
+    LOAD_COVERAGE = 2, -- at load, coverage reached
+    LOAD_POINTS = 3, -- at load, MIN_STORED_POINTS_FOR_CALIBRATION reached
+    CONFINED_ROOM = 4, -- at load, no new point for MIN_IDLE_VISITS_FOR_CALIBRATION visits
+    FORCED = 5, -- Calc in /mr pending
+    TWO_POINT_ROOM = 6 -- at load, 2 points and no new one for MIN_IDLE_VISITS_FOR_TWO_POINTS visits
+}
+
 -- Maps whose visit was already counted this session (one count per session)
 local visitedThisSession = {}
 
@@ -124,6 +141,15 @@ local function GetCoverage(extent)
         (extent.maxDiagSum - extent.minDiagSum) / 2,
         (extent.maxDiagDiff - extent.minDiagDiff) / 2
     )
+end
+
+-- Coverage of a list of keyed points
+local function GetPositionsCoverage(positions)
+    local extent = {}
+    for _, pos in ipairs(positions) do
+        ExtendCoverage(extent, pos.mapX, pos.mapY)
+    end
+    return GetCoverage(extent)
 end
 
 -- Adds a point to the live map data unless its 10 m cell already has one; returns true when added
@@ -638,11 +664,22 @@ local function ComputeMapClusters(mapData)
     return SummarizeClusters(coefficientClusters)
 end
 
-local function SaveMapScaleCoefficient(mapId, finalCoefficient)
+-- how is a HOW_CALCULATED code; positions are the keyed points the coefficient was calculated from
+local function SaveMapScaleCoefficient(mapId, finalCoefficient, how, positions)
     local map1meterCoefficient = 100 / finalCoefficient
 
     -- Every measurement is kept as simulated, the set that is compared and shared; the radar never reads it
     MapRadar.accountData.worldScaleDataSimulated[mapId] = map1meterCoefficient
+
+    -- How good the measurement is, kept next to it so the coefficient tables stay plain numbers. Saved now,
+    -- since the points are dropped below. Coverage is a whole percent, at least 1 (0 means unknown)
+    MapRadar.accountData.worldScaleDataInfo[mapId] = {
+        engine = ENGINE_VERSION,
+        api = GetAPIVersion(),
+        points = #positions,
+        coverage = math.max(1, math.floor(GetPositionsCoverage(positions) * 100 + 0.5)),
+        how = how
+    }
 
     -- Deviation vs the current baseline (zone data takes precedence, same order as the radar)
     local origValue = GetZoneValue(mapId) or MapRadar.accountData.worldScaleData[mapId]
@@ -742,8 +779,9 @@ local function ClearMapData(mapId)
     MapRadar.debug("[Calibrator] Cleared map <<1>>: its points disagree on the scale, collecting again", mapId)
 end
 
+-- Calculates from the live points; how is the HOW_CALCULATED code saved with the result.
 -- Returns true when a coefficient was saved; second value is true when the points were cleared instead
-local function autoSave(mapId)
+local function autoSave(mapId, how)
     local mapData = mapCoordinateData[mapId]
     if mapData == nil or mapData.saved then
         return false
@@ -757,7 +795,7 @@ local function autoSave(mapId)
         return false, isInconsistent
     end
 
-    SaveMapScaleCoefficient(mapId, finalCoefficient)
+    SaveMapScaleCoefficient(mapId, finalCoefficient, how, mapData.positions)
 
     -- Flag prevents re-saving while the player keeps roaming the same map
     mapData.saved = true
@@ -909,7 +947,7 @@ local function RegisterMapCoordinateCollection()
 
                 -- Auto-save once the explored path spans enough of the map in any direction
                 if not mapData.saved and mapData.count >= 3 and GetCoverage(mapData) >= MIN_COVERAGE then
-                    autoSave(mapId)
+                    autoSave(mapId, HOW_CALCULATED.LIVE)
                 end
 
                 -- Until then, refine the radar's approximation at 10 m, 100 m and 200 m walked
@@ -1051,6 +1089,7 @@ end
 -- Removes a single simulated calibration record and re-enables data gathering for that map
 local function DeleteSimulatedRecord(mapId)
     MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
+    MapRadar.accountData.worldScaleDataInfo[mapId] = nil
 
     -- Drop any in-progress gathering data so collection starts clean for this map.
     -- Resetting latestMapId forces checkMapIdUpdated to re-initialize the table on the next tick.
@@ -1356,11 +1395,12 @@ local function ForceCalibration(mapId)
             RefreshPendingList()
             return
         end
-        saved, cleared = autoSave(mapId)
+        saved, cleared = autoSave(mapId, HOW_CALCULATED.FORCED)
     elseif stored ~= nil and stored.positions ~= nil then
-        local coefficient, isInconsistent = CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
+        local positions = ExpandStoredPositions(stored.positions)
+        local coefficient, isInconsistent = CalculateMapCoefficient({positions = positions})
         if coefficient ~= nil then
-            SaveMapScaleCoefficient(mapId, coefficient)
+            SaveMapScaleCoefficient(mapId, coefficient, HOW_CALCULATED.FORCED, positions)
             saved = true
         elseif isInconsistent then
             ClearMapData(mapId)
@@ -1492,9 +1532,21 @@ local function CalibrateStoredMaps()
             count >= MIN_IDLE_POINTS_FOR_CALIBRATION and idleVisits >= MIN_IDLE_VISITS_FOR_CALIBRATION
         local isTwoPointRoom = count == 2 and idleVisits >= MIN_IDLE_VISITS_FOR_TWO_POINTS
 
-        if hasEnoughCoverage or hasEnoughPoints or isFullyExplored or isTwoPointRoom then
-            local coefficient, isInconsistent =
-                CalculateMapCoefficient({positions = ExpandStoredPositions(stored.positions)})
+        -- The first trigger that holds is saved as how the value was calculated
+        local how = nil
+        if hasEnoughCoverage then
+            how = HOW_CALCULATED.LOAD_COVERAGE
+        elseif hasEnoughPoints then
+            how = HOW_CALCULATED.LOAD_POINTS
+        elseif isFullyExplored then
+            how = HOW_CALCULATED.CONFINED_ROOM
+        elseif isTwoPointRoom then
+            how = HOW_CALCULATED.TWO_POINT_ROOM
+        end
+
+        if how ~= nil then
+            local positions = ExpandStoredPositions(stored.positions)
+            local coefficient, isInconsistent = CalculateMapCoefficient({positions = positions})
 
             if coefficient ~= nil then
                 MapRadar.debug(
@@ -1503,7 +1555,7 @@ local function CalibrateStoredMaps()
                     count,
                     idleVisits
                 )
-                SaveMapScaleCoefficient(mapId, coefficient)
+                SaveMapScaleCoefficient(mapId, coefficient, how, positions)
             elseif isInconsistent then
                 ClearMapData(mapId)
             end
@@ -1573,6 +1625,17 @@ CALLBACK_MANAGER:RegisterCallback(
 
         if MapRadar.accountData.worldScaleDataSimulated == nil then
             MapRadar.accountData.worldScaleDataSimulated = {}
+        end
+
+        -- Quality of each simulated value: mapId -> {engine, api, points, coverage, how}. Kept in step with
+        -- the simulated values, so an entry whose value is gone is dropped
+        if MapRadar.accountData.worldScaleDataInfo == nil then
+            MapRadar.accountData.worldScaleDataInfo = {}
+        end
+        for mapId in pairs(MapRadar.accountData.worldScaleDataInfo) do
+            if MapRadar.accountData.worldScaleDataSimulated[mapId] == nil then
+                MapRadar.accountData.worldScaleDataInfo[mapId] = nil
+            end
         end
 
         -- Raw position data for maps whose coefficient could not be resolved,

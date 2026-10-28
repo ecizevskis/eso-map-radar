@@ -49,8 +49,8 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Measure `MapRadar_SaveMapCoordinates` with `Profiler.lua`. Consider skipping approximations on zone data maps.
 5. **In-game test of everything**
    - [ ] Reload with no errors; the share setting and `/mr share`; collection with the calibrator window closed; `/mr pending` (2 points), `/mr recalibrate`, `/mr report`.
-6. **Brewery check. Deadline 2026-11-04, when the Witches Festival ends.**
-   - [ ] In Olyve's Brewery: `/script local _,_,_,s = GetMapPlayerPosition("player") d(GetCurrentMapId(), s)`. If it shows `true`, add a guard.
+6. **Brewery check**: done 2026-10-28, no guard needed
+   - [x] Olyve's Brewery shows map 7 Stonefalls with `true` inside and outside. No guard: grouping drops or clears interior points, and the entrance maps (1, 7, 143) are in `Autoscaled.lua`, so nobody collects there.
 7. **Zone data sync**
    - [ ] Autoscale maps missing from `ZoneData.lua`: 821, 1284, 1285, 1426, 1427, 1510, 2790, 2867. Find out why the export skipped them.
    - [ ] Add 1898 Gloomreach (0.0019121649).

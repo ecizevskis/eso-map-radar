@@ -3,7 +3,9 @@ local HarvestMapFilterProfile = {}
 local function SettingsInit()
     local accountDefaults = {
         -- Opt-in: consent to send the map scales measured while playing to the author
-        shareCalibrationData = false
+        shareCalibrationData = false,
+        -- Set once the player answered the share question popup, so it is never shown again
+        shareAsked = false
     }
     MapRadar.accountData = ZO_SavedVars:NewAccountWide("MapRadar_Data", 1, nil, accountDefaults)
 
@@ -180,9 +182,11 @@ local function CreateCommonSection(parent, config)
         MapRadar.accountData,
         "shareCalibrationData",
         "Share map data",
-        "Allow MapRadar to send the map scales it measures while you play to the author, to help improve its map data. Results are linked to your account name. Without this, measurements only stay on your computer"
+        "Share the map measurements periodically once collected, by in-game mail to the author when you open your mailbox, with a chat message each time. Without this, they only stay on your computer"
     )
     shareDataCbx:SetAnchor(TOPLEFT, showSpeedCbx, TOPRIGHT)
+    -- The share question popup and /mr share change it while the window is closed
+    table.insert(parent.refreshControls, shareDataCbx)
 
     -- CALLBACK_MANAGER:FireCallbacks("OnMapRadarSlashCommand")
 

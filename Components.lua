@@ -246,6 +246,11 @@ local function CreateToggle(id, parent, data, key, text, tooltip, w, h)
         self.checkbox:SetColor(.5, value and .9 or .5, .5, value and .8 or .8)
     end
 
+    -- Re-reads the value, for when it was changed elsewhere (a slash command or a dialog)
+    control.Refresh = function(self)
+        self:SetChecked(data[key])
+    end
+
     control:SetHandler(
         "OnMouseEnter", function(self)
             if tooltip then

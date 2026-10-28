@@ -11,7 +11,7 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Nothing below is implemented yet; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Only item 1a is coded so far; the user decides when to start each item.
 
 **State at `a14fe0d`:**
 - Every player measures every map except those in `Autoscaled.lua`.
@@ -27,13 +27,14 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Up to 69 maps per mail. Send once per mailbox opening, only with consent, to the collector account for this megaserver.
    - [ ] Chat line on success, failure and no answer (about 10 s). Record sent maps with `MarkMapsSent`.
    - [ ] Tests in the Lua VM, and an in-game test of `SendMail` with the inbox open.
-   - Open: which collector account to use on each megaserver (EU, NA).
-1a. **Ask players once (popup)**
-   - [ ] A dialog after a loading screen, only at a safe moment (not in combat, a trial, a dungeon, Cyrodiil or a battleground). Buttons Share and No thanks.
-   - [ ] The answer goes to `shareCalibrationData`, and `shareAsked = true`. **Asked once, never again for now.** Escape counts as asked, with sharing off.
-   - [ ] Skip it if sharing is already on or developer mode is on.
-   - [ ] `/mr resetask` (for testing) clears `shareAsked` and turns sharing off.
-   - [ ] Refresh the settings checkbox when the window opens. Test gamepad mode.
+   - Collector: `@awamani` on both EU and NA (decided 2026-10-28), keyed by `GetWorldName()`.
+1a. **Ask players once (popup)**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
+   - [x] A dialog 2 s after a loading screen, only at a safe moment (not in combat, a trial, a dungeon, Cyrodiil or a battleground). Buttons "Agree to share" and "No thanks".
+   - [x] The answer goes to `shareCalibrationData`, and `shareAsked = true`. **Asked once, never again for now.** Escape counts as asked, with sharing off.
+   - [x] Skip it if sharing is already on. Developer mode is asked too, for now (decided 2026-10-28).
+   - [x] `/mr resetask` (for testing) clears `shareAsked`, turns sharing off and reloads the UI, so the popup comes back.
+   - [x] Refresh the settings checkbox when the window opens.
+   - [ ] In-game test, including gamepad mode.
 2. **Developer mode (collector account)**
    - [ ] `/mr devmode`, account-wide. On mailbox open, read "MapRadar map data" mails not yet saved, one at a time.
    - [ ] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Don't delete mails yet.

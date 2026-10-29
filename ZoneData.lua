@@ -746,6 +746,11 @@ MapRadarZoneData = { -- Based on MapId
     [1323] = 0.0125642899, -- Falkreath Hold
     [1364] = 0.0013253626, -- Hakkvild's High Hall
 
+    -- Globals
+    [27] = 0.0002020888, -- Tamriel
+    [439] = 0.0002302436, -- The Aurbis
+    [1782] = 0.0003943788, -- Blackreach
+
     -- Hero's Return
     [2701] = 0.0122424766, -- Aetherian Archive
     [2702] = 0.0062641666, -- Aetherian Archive
@@ -771,6 +776,10 @@ MapRadarZoneData = { -- Based on MapId
     [2798] = 0.0124868707, -- Gossamer Crypt
     [2815] = 0.0092951956, -- Night's Den Upper
     [2816] = 0.0092998174, -- Night's Den
+
+    -- Nowhere Vault
+    [2790] = 0.0034395751, -- Yvierry Manor
+    [2867] = 0.0034394468, -- Yvierry Manor
 
     -- ==============================================================================
     -- Chapter
@@ -1854,7 +1863,8 @@ MapRadarZoneData = { -- Based on MapId
     [1894] = 0.0019118649, -- Gloomreach - Relic Enlosure
     [1895] = 0.0019113367, -- Gloomreach - Boss Chamber
     [1896] = 0.0019115767, -- Gloomreach - Upper
-    [1897] = 0.0019111086000000001, -- Gloomreach - Boss Chamber Upper
+    [1897] = 0.0019111086, -- Gloomreach - Boss Chamber Upper
+    [1898] = 0.0019121649, -- Gloomreach
     [1900] = 0.0095555001, -- Briar Rock Ruins - Dead Crone Tower Upper 2
     [1901] = 0.0011936877, -- Grayhaven
     [1902] = 0.0027601594, -- Halls of Arkthzand
@@ -1970,6 +1980,14 @@ MapRadarZoneData = { -- Based on MapId
     [2553] = 0.0086229197, -- Mota-ka
     [2664] = 0.00627277, -- Coldharbour Colosseum
     [2665] = 0.0086689648, -- Huntsman's Fortress
+
+    -- Battlegrounds 4v4v4
+    [821] = 0.0033880037, -- Foyada Quarry
+    [1284] = 0.0034009, -- Ularra
+    [1285] = 0.0031685389, -- Ald Carac
+    [1426] = 0.0027254965, -- Deeping Drome
+    [1427] = 0.0030528758, -- Mor Khazgur
+    [1510] = 0.0024714719, -- Istirus Outpost
 
     -- Battlegrounds 8v8
     [2559] = 0.0048901673, -- Shehai Waystation

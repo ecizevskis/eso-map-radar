@@ -11,7 +11,7 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 3 and 8 are coded and item 6 is done so far; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 3 and 8 are coded and items 6 and 7 are done so far; the user decides when to start each item.
 
 **State at `d5259a9`:**
 - Every player measures every map except those in `Autoscaled.lua`.
@@ -54,9 +54,11 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Reload with no errors; the share setting and `/mr share`; collection with the calibrator window closed; `/mr pending` (2 points), `/mr recalibrate`, `/mr report`.
 6. **Brewery check**: done 2026-10-28, no guard needed
    - [x] Olyve's Brewery shows map 7 Stonefalls with `true` inside and outside. No guard: grouping drops or clears interior points, and the entrance maps (1, 7, 143) are in `Autoscaled.lua`, so nobody collects there.
-7. **Zone data sync**
-   - [ ] Autoscale maps missing from `ZoneData.lua`: 821, 1284, 1285, 1426, 1427, 1510, 2790, 2867. Find out why the export skipped them.
-   - [ ] Add 1898 Gloomreach (0.0019121649).
+7. **Zone data sync**: done 2026-10-29, re-exported from the app
+   - [x] The export skips category 0 groups. Battlegrounds 4v4v4 is now PVP, and Nowhere Vault and Globals are Neutral, so 821, 1284, 1285, 1426, 1427, 1510, 2790 and 2867 are in `ZoneData.lua`, and so are 27, 439 and 1782 from Globals.
+   - [x] 1898 Gloomreach moved to The Reach and exported (0.0019121649).
+   - `ZoneData.lua` now holds every DB map with a value (2099), and `Autoscaled.lua` matches DB version 3 (182 maps).
+   - Open: map 2002 has an Autoscale value but no `Maps` row, so the export can't include it.
 8. **Leftovers**
    - [x] At load, remove stored records with no points or whose map already has a simulated value (`RemoveUnusableStoredMaps`): coded 2026-10-29, not yet tested in game.
 9. **Release**

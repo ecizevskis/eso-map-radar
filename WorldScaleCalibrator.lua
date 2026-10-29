@@ -1512,6 +1512,26 @@ local function RemoveMapsCoveredByZoneData()
     end
 end
 
+-- Stored records that can never be used: the map already has a simulated value, so it is not measured
+-- again, or the record holds no points
+local function RemoveUnusableStoredMaps()
+    local simulated = MapRadar.accountData.worldScaleDataSimulated
+    local storedMaps = MapRadar.accountData.worldScaleDataUnresolved
+    local removed = 0
+
+    for mapId, stored in pairs(storedMaps) do
+        local hasPoints = stored.positions ~= nil and #stored.positions > 0
+        if simulated[mapId] ~= nil or not hasPoints then
+            storedMaps[mapId] = nil
+            removed = removed + 1
+        end
+    end
+
+    if removed > 0 then
+        MapRadar.debug("[Calibrator] Removed <<1>> stored maps with no points or already measured", removed)
+    end
+end
+
 -- Calibrates stored maps that collected enough points or coverage over earlier visits without the live
 -- auto-save firing (e.g. coverage rules changed since); resolved maps get their coefficient saved and
 -- their stored points dropped
@@ -1663,6 +1683,7 @@ CALLBACK_MANAGER:RegisterCallback(
 
         -- Before collection starts, so a cleaned or calibrated map is not restored into live collection
         RemoveMapsCoveredByZoneData()
+        RemoveUnusableStoredMaps()
         CalibrateStoredMaps()
         UpdateUnknownMapNames()
 

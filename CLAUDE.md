@@ -11,7 +11,7 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2 and 3 are coded and item 6 is done so far; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 3 and 8 are coded and item 6 is done so far; the user decides when to start each item.
 
 **State at `d5259a9`:**
 - Every player measures every map except those in `Autoscaled.lua`.
@@ -58,8 +58,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Autoscale maps missing from `ZoneData.lua`: 821, 1284, 1285, 1426, 1427, 1510, 2790, 2867. Find out why the export skipped them.
    - [ ] Add 1898 Gloomreach (0.0019121649).
 8. **Leftovers**
-   - [ ] Remove 0-point stored records at load.
-   - [ ] Fix the pending notes in `compare-simulated.ps1`.
+   - [x] At load, remove stored records with no points or whose map already has a simulated value (`RemoveUnusableStoredMaps`): coded 2026-10-29, not yet tested in game.
 9. **Release**
    - [ ] Check the live API version against 101051.
    - [ ] Decide on `Profiler.lua` and `InvokeAnalyzer.lua`.

@@ -337,6 +337,136 @@ local function OnMailSendFailed(_, reason)
 end
 
 -- ==================================================================================================
+-- Developer mode (collector account, /mr devmode): on mailbox open, save the packed body of every map data
+-- mail not saved yet, for the import outside the game. Nothing is decoded or deleted here: saved variables
+-- only reach disk on reload or logout, so a mail deleted first could be lost
+
+local RECEIVE_EVENT_NAMESPACE = "MapRadar_ShareReceive"
+local READ_TIMEOUT_MS = 5000
+
+local isMailboxOpen = false
+local readQueue = {} -- mails to read, in inbox order: {mailId, key, sender}
+local queuedKeys = {} -- key -> true for every mail queued this opening, so none is read twice
+local readingMail = nil -- the mail in flight, waiting for EVENT_MAIL_READABLE
+local savedCount = 0 -- mails saved since the last chat line
+
+local function IsMailSaved(key)
+    local received = MapRadar.accountData.receivedMapData
+    return received ~= nil and received[key] ~= nil
+end
+
+local function QueueMapDataMails()
+    local mailId = GetNextMailId(nil)
+    while mailId ~= nil do
+        local key = Id64ToString(mailId)
+        local sender, _, subject = GetMailItemInfo(mailId)
+
+        if subject == MAIL_SUBJECT and not queuedKeys[key] and not IsMailSaved(key) then
+            queuedKeys[key] = true
+            readQueue[#readQueue + 1] = {mailId = mailId, key = key, sender = sender}
+        end
+        mailId = GetNextMailId(mailId)
+    end
+end
+
+local function ReportSavedMails()
+    if savedCount > 0 then
+        d(string.format("MapRadar: saved %d map data %s", savedCount, savedCount == 1 and "mail" or "mails"))
+        savedCount = 0
+    end
+end
+
+local ReadNextMail
+
+-- Not readable in time: left unsaved for the next opening, and the queue moves on
+local function OnReadTimeout(mail)
+    if readingMail == mail then
+        readingMail = nil
+        MapRadar.debug("[Sharing] No answer reading mail <<1>> from <<2>>", mail.key, mail.sender)
+        ReadNextMail()
+    end
+end
+
+-- One mail at a time: RequestReadMail, then EVENT_MAIL_READABLE. The chat line follows once the queue is empty
+ReadNextMail = function()
+    while readingMail == nil do
+        local mail = table.remove(readQueue, 1)
+        if mail == nil then
+            ReportSavedMails()
+            return
+        end
+
+        readingMail = mail
+        local result = RequestReadMail(mail.mailId)
+        local isRefused =
+            result == REQUEST_READ_MAIL_RESULT_NOT_IN_MAIL_INTERACTION or result == REQUEST_READ_MAIL_RESULT_NO_SUCH_MAIL
+        if isRefused then
+            -- Refused, so no readable event follows: left unsaved for the next opening
+            MapRadar.debug("[Sharing] Can't read mail <<1>> from <<2>> (<<3>>)", mail.key, mail.sender, result)
+            readingMail = nil
+        else
+            zo_callLater(
+                function()
+                    OnReadTimeout(mail)
+                end,
+                READ_TIMEOUT_MS
+            )
+        end
+    end
+end
+
+local function OnMailReadable(_, mailId)
+    -- Also fires for mails the player opens in the inbox
+    if readingMail == nil or Id64ToString(mailId) ~= readingMail.key then
+        return
+    end
+
+    local mail = readingMail
+    readingMail = nil
+
+    local body = ReadMail(mailId)
+    if body ~= nil and body ~= "" then
+        local accountData = MapRadar.accountData
+        -- Created with the first mail, so players who never receive any don't get an empty table
+        if accountData.receivedMapData == nil then
+            accountData.receivedMapData = {}
+        end
+        accountData.receivedMapData[mail.key] = {sender = mail.sender, body = body, saved = GetTimeStamp()}
+        savedCount = savedCount + 1
+    else
+        MapRadar.debug("[Sharing] Mail <<1>> from <<2>> has no text, not saved", mail.key, mail.sender)
+    end
+
+    ReadNextMail()
+end
+
+local function CollectMapDataMails()
+    if not MapRadar.accountData.developerMode then
+        return
+    end
+    QueueMapDataMails()
+    ReadNextMail()
+end
+
+local function OnMailboxOpenedForReading()
+    isMailboxOpen = true
+    CollectMapDataMails()
+end
+
+-- Mails can arrive after the open event. Mail can't be read with the mailbox closed
+local function OnInboxUpdate()
+    if isMailboxOpen then
+        CollectMapDataMails()
+    end
+end
+
+local function OnMailboxClosedForReading()
+    isMailboxOpen = false
+    readQueue, queuedKeys, readingMail = {}, {}, nil
+    ReportSavedMails()
+end
+
+-- ==================================================================================================
 -- Asking the player once whether to share (popup 2 seconds after a loading screen)
 
 local SHARE_ASK_DIALOG = "MAPRADAR_SHARE_ASK"
@@ -442,6 +572,12 @@ CALLBACK_MANAGER:RegisterCallback(
         EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_CLOSE_MAILBOX, OnMailboxClosed)
         EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_SEND_SUCCESS, OnMailSent)
         EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_SEND_FAILED, OnMailSendFailed)
+
+        -- Always registered, so /mr devmode works without a reload; the handlers check the setting
+        EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_OPEN_MAILBOX, OnMailboxOpenedForReading)
+        EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_INBOX_UPDATE, OnInboxUpdate)
+        EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_READABLE, OnMailReadable)
+        EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_CLOSE_MAILBOX, OnMailboxClosedForReading)
 
         if not MapRadar.accountData.shareAsked then
             EVENT_MANAGER:RegisterForEvent(SHARE_ASK_EVENT_NAMESPACE, EVENT_PLAYER_ACTIVATED, OnPlayerActivated)

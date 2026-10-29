@@ -22,6 +22,7 @@ local function slashCommands(args)
     -- Built here rather than at module scope because MR.config and MR.accountData only exist after init.
     local toggles = {
         share = {MR.accountData, "shareCalibrationData", "Share map data"},
+        devmode = {MR.accountData, "developerMode", "Developer mode"},
         all = {MR, "showAllPins", "Show all pins"},
         names = {MR, "showPinNames", "Show names"},
         para = {MR, "showPinParams", "Show params"},

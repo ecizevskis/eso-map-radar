@@ -5,7 +5,9 @@ local function SettingsInit()
         -- Opt-in: consent to send the map scales measured while playing to the author
         shareCalibrationData = false,
         -- Set once the player answered the share question popup, so it is never shown again
-        shareAsked = false
+        shareAsked = false,
+        -- Collector account only (/mr devmode): save the map data mails received, for the import
+        developerMode = false
     }
     MapRadar.accountData = ZO_SavedVars:NewAccountWide("MapRadar_Data", 1, nil, accountDefaults)
 

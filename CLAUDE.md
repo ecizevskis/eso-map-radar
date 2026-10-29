@@ -11,15 +11,15 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a and 3 are coded so far; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2 and 3 are coded and item 6 is done so far; the user decides when to start each item.
 
-**State at `a14fe0d`:**
+**State at `d5259a9`:**
 - Every player measures every map except those in `Autoscaled.lua`.
 - Results go to `worldScaleDataSimulated`. Maps with no value also get a real calibration.
 - Points that disagree are cleared, and rooms with only 2 points calibrate.
-- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent only. Nothing is sent yet.
+- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, opening the mailbox mails unsent results to the collector (item 1).
 - `BitPacking.lua` has the packing writer and reader.
-- Nothing from 2026-10-26 has been tested in game.
+- Nothing since 2026-10-26 has been tested in game.
 
 1. **Packing plus one mail per mailbox opening, with a chat message**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
    - [x] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).
@@ -36,9 +36,11 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] `/mr resetask` (for testing) clears `shareAsked`, turns sharing off and reloads the UI, so the popup comes back.
    - [x] Refresh the settings checkbox when the window opens.
    - [ ] In-game test, including gamepad mode.
-2. **Developer mode (collector account)**
-   - [ ] `/mr devmode`, account-wide. On mailbox open, read "MapRadar map data" mails not yet saved, one at a time.
-   - [ ] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Don't delete mails yet.
+2. **Developer mode (collector account)**: coded 2026-10-29 in `DataSharing.lua`, not yet tested in game
+   - [x] `/mr devmode`, account-wide. On mailbox open (and inbox updates while it's open), read "MapRadar map data" mails not yet saved, one at a time.
+   - [x] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Don't delete mails yet.
+   - [x] Tests in the Lua VM. The mail API calls were checked against the esoui source.
+   - [ ] In-game test: a second account mails the collector, then check `receivedMapData` after two reloads.
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.

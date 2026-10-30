@@ -20,9 +20,14 @@ end
 
 -- Wraps fn so each invocation records its duration under the given name.
 -- Returns the wrapped function to pass to RegisterForUpdate.
+-- Only times while the analyzer is shown (/mr analyzer), so the loops pay nothing otherwise.
 function MapRadar.Profile(name, fn)
     getOrCreate(name)
     return function(...)
+        if not MR.config.showAnalyzer then
+            return fn(...)
+        end
+
         local p = profiles[name]
         local t0 = GetGameTimeMilliseconds()
         fn(...)

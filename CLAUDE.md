@@ -51,7 +51,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 4. **Performance**
    - [ ] Measure `MapRadar_SaveMapCoordinates` with `Profiler.lua`. Consider skipping approximations on zone data maps.
 5. **In-game test of everything**
-   - [ ] Reload with no errors; the share setting and `/mr share`; collection with the calibrator window closed; `/mr pending` (2 points), `/mr recalibrate`, `/mr report`.
+   - [ ] Reload with no errors; the share setting and `/mr share`; collection with the calibrator window closed; `/mr pending` (2 points), `/mr recalibrate`, `/mr report`, `/mr analyzer`.
 6. **Brewery check**: done 2026-10-28, no guard needed
    - [x] Olyve's Brewery shows map 7 Stonefalls with `true` inside and outside. No guard: grouping drops or clears interior points, and the entrance maps (1, 7, 143) are in `Autoscaled.lua`, so nobody collects there.
 7. **Zone data sync**: done 2026-10-29, re-exported from the app
@@ -63,7 +63,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] At load, remove stored records with no points or whose map already has a simulated value (`RemoveUnusableStoredMaps`): coded 2026-10-29, not yet tested in game.
 9. **Release**
    - [ ] Check the live API version against 101051.
-   - [ ] Decide on `Profiler.lua` and `InvokeAnalyzer.lua`.
+   - [x] `Profiler.lua` and `InvokeAnalyzer.lua` ship (decided 2026-10-30). The profiler only times while `/mr analyzer` is on, and turning the analyzer on resets its counters: coded 2026-10-30, not yet tested in game.
    - [ ] README and ESOUI changelog.
    - [ ] Pull request to `main`, tag `v2.0.0`, package. Leave `CLAUDE.md` out of the zip.
 

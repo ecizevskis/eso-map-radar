@@ -75,6 +75,19 @@ local function countCorruptedPin()
     AnalyzerData.pinCorruptedCount = AnalyzerData.pinCorruptedCount + 1
 end
 
+local function resetCounters()
+    AnalyzerData.pinCreateCount = 0
+    AnalyzerData.pinRemoveCount = 0
+    AnalyzerData.pinUpdateCount = 0
+    AnalyzerData.pinCorruptedCount = 0
+
+    -- Reset profiling so totalMs reads as CPU-ms per second
+    MapRadar.ResetProfile("OnUpdate")
+    MapRadar.ResetProfile("PinRefresh")
+    MapRadar.ResetProfile("PinCheck")
+    MapRadar.ResetProfile("EdgeStack")
+end
+
 -- The update counter runs on every pin update of every draw tick, so counters are only
 -- registered while the analyzer is shown
 local isCounting = false
@@ -85,6 +98,8 @@ local function SetCounting(isEnabled)
     isCounting = isEnabled
 
     if isEnabled then
+        -- Start from zero, so the first reading isn't everything left over from the last time it was shown
+        resetCounters()
         CALLBACK_MANAGER:RegisterCallback("OnMapRadar_NewPin", countNewPin)
         CALLBACK_MANAGER:RegisterCallback("OnMapRadar_RemovePin", countRemovedPin)
         CALLBACK_MANAGER:RegisterCallback("OnMapRadar_UpdatePin", countUpdatedPin)
@@ -122,18 +137,7 @@ local function EnableOrDisableAnalyzer()
                 end
 
                 dataForm:Update()
-
-                -- Rest counters
-                AnalyzerData.pinCreateCount = 0
-                AnalyzerData.pinRemoveCount = 0
-                AnalyzerData.pinUpdateCount = 0
-                AnalyzerData.pinCorruptedCount = 0
-
-                -- Reset profiling so totalMs reads as CPU-ms per second
-                MapRadar.ResetProfile("OnUpdate")
-                MapRadar.ResetProfile("PinRefresh")
-                MapRadar.ResetProfile("PinCheck")
-                MapRadar.ResetProfile("EdgeStack")
+                resetCounters()
 
                 --[[
             local mapScrollHidden = MapRadar.getStrVal(ZO_WorldMapScroll:IsHidden())

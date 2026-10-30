@@ -26,7 +26,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).
    - [x] Which maps to send: simulated value, else the real calibration. Skip maps in `Autoscaled.lua` and maps already sent with the same ×10¹⁰ value.
    - [x] Up to 69 maps per mail. Send once per mailbox opening, only with consent, to the collector account for this megaserver.
-   - [x] Chat line on success, failure and no answer (about 10 s). Record sent maps with `MarkMapsSent`.
+   - [x] Chat line on success, recording sent maps with `MarkMapsSent`. A failure or no answer (about 10 s) shows no chat line and waits a day (2a).
    - [x] Tests in the Lua VM.
    - [ ] In-game test of `SendMail` with the inbox open (needs a second account: you can't mail yourself).
    - Collector: `@awamani` on both EU and NA (decided 2026-10-28), keyed by `GetWorldName()`.
@@ -43,12 +43,12 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] Tests in the Lua VM. The mail API calls were checked against the esoui source.
    - [ ] In-game test: a second account mails the collector, then check `receivedMapData` after two reloads.
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
-2a. **Mailbox limits**: found 2026-10-30, deletion and the full-inbox wait coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
+2a. **Mailbox limits**: found 2026-10-30, deletion and the wait after a failed send coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
    - [x] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again. One request at a time with the reads, plain text only, chat line "deleted N map data mails saved earlier". Tests in the Lua VM.
    - [ ] Send fewer, fuller mails: only when 69 maps are ready, or the oldest unsent result is 7 days old (limits to decide).
-   - [x] Back off when the collector's inbox is full: on `MAIL_SEND_RESULT_FAIL_MAILBOX_FULL`, one chat line and no try for a week (decided 2026-10-30; `accountData.shareRetryAfter`, account-wide, cleared on success). Coded 2026-10-30, tests in the Lua VM, not yet tested in game.
+   - [x] Back off after a failed send, a full inbox included: any failure or no answer waits a day with no chat line, and the reason goes to `/mr debug`. Only a send that went through shows a line (decided 2026-10-30). `accountData.shareRetryAfter`, account-wide, cleared on success. Coded 2026-10-30, tests in the Lua VM, not yet tested in game.
    - [ ] Decide whether to use a separate collector account, so `@awamani`'s own mail is never blocked.
-   - [ ] In game: check the 72-mail limit, and that a full inbox gives the sender `MAIL_SEND_RESULT_FAIL_MAILBOX_FULL` (a 2014 list; if it's gone, a full inbox is a plain failure again). After the item 2 test, open the mailbox again and check the saved mails are deleted.
+   - [ ] In game: check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted.
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).

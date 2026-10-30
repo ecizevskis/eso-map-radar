@@ -39,16 +39,16 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] In-game test, including gamepad mode.
 2. **Developer mode (collector account)**: coded 2026-10-29 in `DataSharing.lua`, not yet tested in game
    - [x] `/mr devmode`, account-wide. On mailbox open (and inbox updates while it's open), read "MapRadar map data" mails not yet saved, one at a time.
-   - [x] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Don't delete mails yet (2a changes this).
+   - [x] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Saved mails are deleted after a reload (2a).
    - [x] Tests in the Lua VM. The mail API calls were checked against the esoui source.
    - [ ] In-game test: a second account mails the collector, then check `receivedMapData` after two reloads.
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
-2a. **Mailbox limits**: found 2026-10-30, not started. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
-   - [ ] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again.
+2a. **Mailbox limits**: found 2026-10-30, deletion coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
+   - [x] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again. One request at a time with the reads, plain text only, chat line "deleted N map data mails saved earlier". Tests in the Lua VM.
    - [ ] Send fewer, fuller mails: only when 69 maps are ready, or the oldest unsent result is 7 days old (limits to decide).
    - [ ] Back off when the collector's inbox is full: wait a day or more before trying again, and show the chat line once.
    - [ ] Decide whether to use a separate collector account, so `@awamani`'s own mail is never blocked.
-   - [ ] In game: check the 72-mail limit and the failure reason a sender gets from a full inbox.
+   - [ ] In game: check the 72-mail limit and the failure reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted.
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).

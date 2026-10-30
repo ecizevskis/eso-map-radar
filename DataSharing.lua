@@ -338,17 +338,27 @@ end
 
 -- ==================================================================================================
 -- Developer mode (collector account, /mr devmode): on mailbox open, save the packed body of every map data
--- mail not saved yet, for the import outside the game. Nothing is decoded or deleted here: saved variables
--- only reach disk on reload or logout, so a mail deleted first could be lost
+-- mail not saved yet, for the import outside the game, and delete the ones already on disk. An inbox holds
+-- about 72 mails and mail to a full inbox fails, so saved mails have to go. Saved variables only reach disk
+-- on reload or logout, so only mails saved before this session are deleted; one saved now waits for a reload.
+-- Nothing is decoded here
 
 local RECEIVE_EVENT_NAMESPACE = "MapRadar_ShareReceive"
-local READ_TIMEOUT_MS = 5000
+local REQUEST_TIMEOUT_MS = 5000
 
 local isMailboxOpen = false
-local readQueue = {} -- mails to read, in inbox order: {mailId, key, sender}
-local queuedKeys = {} -- key -> true for every mail queued this opening, so none is read twice
-local readingMail = nil -- the mail in flight, waiting for EVENT_MAIL_READABLE
+local mailQueue = {} -- mails to read or delete, in inbox order: {mailId, key, sender, isDelete}
+local queuedKeys = {} -- key -> true for every mail queued this opening, so none is handled twice
+local mailInFlight = nil -- waiting for EVENT_MAIL_READABLE, or EVENT_MAIL_REMOVED when isDelete
 local savedCount = 0 -- mails saved since the last chat line
+local deletedCount = 0 -- mails deleted since the last chat line
+local savedOnDisk = {} -- key -> true for mails already saved when the game loaded
+
+local function RememberMailsOnDisk()
+    for key in pairs(MapRadar.accountData.receivedMapData or {}) do
+        savedOnDisk[key] = true
+    end
+end
 
 local function IsMailSaved(key)
     local received = MapRadar.accountData.receivedMapData
@@ -359,70 +369,111 @@ local function QueueMapDataMails()
     local mailId = GetNextMailId(nil)
     while mailId ~= nil do
         local key = Id64ToString(mailId)
-        local sender, _, subject = GetMailItemInfo(mailId)
+        local sender, _, subject, _, _, _, _, _, numAttachments, attachedMoney = GetMailItemInfo(mailId)
 
-        if subject == MAIL_SUBJECT and not queuedKeys[key] and not IsMailSaved(key) then
-            queuedKeys[key] = true
-            readQueue[#readQueue + 1] = {mailId = mailId, key = key, sender = sender}
+        if subject == MAIL_SUBJECT and not queuedKeys[key] then
+            if not IsMailSaved(key) then
+                queuedKeys[key] = true
+                mailQueue[#mailQueue + 1] = {mailId = mailId, key = key, sender = sender}
+            elseif savedOnDisk[key] and numAttachments == 0 and attachedMoney == 0 and not IsMailReturnable(mailId) then
+                -- Only plain text, as players send: the game's inbox doesn't delete anything else without asking
+                queuedKeys[key] = true
+                mailQueue[#mailQueue + 1] = {mailId = mailId, key = key, sender = sender, isDelete = true}
+            end
         end
         mailId = GetNextMailId(mailId)
     end
 end
 
-local function ReportSavedMails()
+local function ReportMails()
     if savedCount > 0 then
         d(string.format("MapRadar: saved %d map data %s", savedCount, savedCount == 1 and "mail" or "mails"))
-        savedCount = 0
+    end
+    if deletedCount > 0 then
+        d(
+            string.format(
+                "MapRadar: deleted %d map data %s saved earlier",
+                deletedCount,
+                deletedCount == 1 and "mail" or "mails"
+            )
+        )
+    end
+    savedCount, deletedCount = 0, 0
+end
+
+local ProcessNextMail
+
+-- No answer in time: the mail stays as it is until the next opening, and the queue moves on
+local function OnRequestTimeout(mail)
+    if mailInFlight == mail then
+        mailInFlight = nil
+        MapRadar.debug(
+            "[Sharing] No answer <<1>> mail <<2>> from <<3>>",
+            mail.isDelete and "deleting" or "reading",
+            mail.key,
+            mail.sender
+        )
+        ProcessNextMail()
     end
 end
 
-local ReadNextMail
-
--- Not readable in time: left unsaved for the next opening, and the queue moves on
-local function OnReadTimeout(mail)
-    if readingMail == mail then
-        readingMail = nil
-        MapRadar.debug("[Sharing] No answer reading mail <<1>> from <<2>>", mail.key, mail.sender)
-        ReadNextMail()
-    end
-end
-
--- One mail at a time: RequestReadMail, then EVENT_MAIL_READABLE. The chat line follows once the queue is empty
-ReadNextMail = function()
-    while readingMail == nil do
-        local mail = table.remove(readQueue, 1)
+-- One mail at a time: RequestReadMail then EVENT_MAIL_READABLE, or DeleteMail then EVENT_MAIL_REMOVED (the server
+-- takes one delete at a time). The chat lines follow once the queue is empty
+ProcessNextMail = function()
+    while mailInFlight == nil do
+        local mail = table.remove(mailQueue, 1)
         if mail == nil then
-            ReportSavedMails()
+            ReportMails()
             return
         end
 
-        readingMail = mail
-        local result = RequestReadMail(mail.mailId)
-        local isRefused =
-            result == REQUEST_READ_MAIL_RESULT_NOT_IN_MAIL_INTERACTION or result == REQUEST_READ_MAIL_RESULT_NO_SUCH_MAIL
-        if isRefused then
-            -- Refused, so no readable event follows: left unsaved for the next opening
-            MapRadar.debug("[Sharing] Can't read mail <<1>> from <<2>> (<<3>>)", mail.key, mail.sender, result)
-            readingMail = nil
+        mailInFlight = mail
+        if mail.isDelete then
+            -- Forced, as both of the game's inboxes do once they've checked what QueueMapDataMails checks
+            DeleteMail(mail.mailId, true)
         else
+            local result = RequestReadMail(mail.mailId)
+            local isRefused =
+                result == REQUEST_READ_MAIL_RESULT_NOT_IN_MAIL_INTERACTION or
+                result == REQUEST_READ_MAIL_RESULT_NO_SUCH_MAIL
+            if isRefused then
+                -- Refused, so no readable event follows: left unsaved for the next opening
+                MapRadar.debug("[Sharing] Can't read mail <<1>> from <<2>> (<<3>>)", mail.key, mail.sender, result)
+                mailInFlight = nil
+            end
+        end
+
+        -- Not already answered inside the call, as a cached mail might be
+        if mailInFlight == mail then
             zo_callLater(
                 function()
-                    OnReadTimeout(mail)
+                    OnRequestTimeout(mail)
                 end,
-                READ_TIMEOUT_MS
+                REQUEST_TIMEOUT_MS
             )
         end
     end
 end
 
-local function OnMailReadable(_, mailId)
-    -- Also fires for mails the player opens in the inbox
-    if readingMail == nil or Id64ToString(mailId) ~= readingMail.key then
+local function OnMailRemoved(_, mailId)
+    -- Also fires for mails the player deletes in the inbox
+    if mailInFlight == nil or not mailInFlight.isDelete or Id64ToString(mailId) ~= mailInFlight.key then
         return
     end
 
-    local mail = readingMail
-    readingMail = nil
+    mailInFlight = nil
+    deletedCount = deletedCount + 1
+    ProcessNextMail()
+end
+
+local function OnMailReadable(_, mailId)
+    -- Also fires for mails the player opens in the inbox
+    if mailInFlight == nil or mailInFlight.isDelete or Id64ToString(mailId) ~= mailInFlight.key then
+        return
+    end
+
+    local mail = mailInFlight
+    mailInFlight = nil
 
     local body = ReadMail(mailId)
     if body ~= nil and body ~= "" then
@@ -437,7 +488,7 @@ local function OnMailReadable(_, mailId)
         MapRadar.debug("[Sharing] Mail <<1>> from <<2>> has no text, not saved", mail.key, mail.sender)
     end
 
-    ReadNextMail()
+    ProcessNextMail()
 end
 
 local function CollectMapDataMails()
@@ -445,7 +496,7 @@ local function CollectMapDataMails()
         return
     end
     QueueMapDataMails()
-    ReadNextMail()
+    ProcessNextMail()
 end
 
 local function OnMailboxOpenedForReading()
@@ -462,8 +513,8 @@ end
 
 local function OnMailboxClosedForReading()
     isMailboxOpen = false
-    readQueue, queuedKeys, readingMail = {}, {}, nil
-    ReportSavedMails()
+    mailQueue, queuedKeys, mailInFlight = {}, {}, nil
+    ReportMails()
 end
 
 -- ==================================================================================================
@@ -567,6 +618,7 @@ CALLBACK_MANAGER:RegisterCallback(
         end
 
         RemoveSentMapsMerged()
+        RememberMailsOnDisk()
 
         EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_OPEN_MAILBOX, OnMailboxOpened)
         EVENT_MANAGER:RegisterForEvent(SEND_EVENT_NAMESPACE, EVENT_MAIL_CLOSE_MAILBOX, OnMailboxClosed)
@@ -577,6 +629,7 @@ CALLBACK_MANAGER:RegisterCallback(
         EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_OPEN_MAILBOX, OnMailboxOpenedForReading)
         EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_INBOX_UPDATE, OnInboxUpdate)
         EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_READABLE, OnMailReadable)
+        EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_REMOVED, OnMailRemoved)
         EVENT_MANAGER:RegisterForEvent(RECEIVE_EVENT_NAMESPACE, EVENT_MAIL_CLOSE_MAILBOX, OnMailboxClosedForReading)
 
         if not MapRadar.accountData.shareAsked then

@@ -64,8 +64,8 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 7. **Zone data sync**: done 2026-10-29, re-exported from the app
    - [x] The export skips category 0 groups. Battlegrounds 4v4v4 is now PVP, and Nowhere Vault and Globals are Neutral, so 821, 1284, 1285, 1426, 1427, 1510, 2790 and 2867 are in `ZoneData.lua`, and so are 27, 439 and 1782 from Globals.
    - [x] 1898 Gloomreach moved to The Reach and exported (0.0019121649).
-   - `ZoneData.lua` now holds every DB map with a value (2099), and `Autoscaled.lua` matches DB version 3 (182 maps).
-   - Open: map 2002 has an Autoscale value but no `Maps` row, so the export can't include it.
+   - [x] 2002 Ne Salas Cache Annex (named in game 2026-10-30) had an Autoscale value but no `Maps` row. Added to A Mortal's Touch and exported (0.0032855101). 1920 has the same name and is within 0.3%, so it's probably another stage of the same vault.
+   - `ZoneData.lua` now holds every DB map with a value (2100), every DB value has a `Maps` row, and `Autoscaled.lua` matches DB version 3 (182 maps).
 8. **Leftovers**
    - [x] At load, remove stored records with no points or whose map already has a simulated value (`RemoveUnusableStoredMaps`): coded 2026-10-29, not yet tested in game.
 9. **Release**

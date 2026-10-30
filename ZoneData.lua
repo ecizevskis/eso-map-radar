@@ -2066,6 +2066,7 @@ MapRadarZoneData = { -- Based on MapId
     [1931] = 0.0030030112, -- Imperial Sewers
     [1933] = 0.0020758086, -- The Deadlands: Testing Grounds
     [2001] = 0.0022754764, -- Imperial Cache Annex
+    [2002] = 0.0032855101, -- Ne Salas Cache Annex
 
     -- Eye of Fate
     [2270] = 0.0033036995, -- Emerald Glyphic Vault

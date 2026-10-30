@@ -7,6 +7,7 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
   - 0002: calibration run plan
   - 0003: data sharing and message format v1
   - 0004: release checklist with full design notes
+  - 0005: ESOUI changelog for 2.0.0
 - **Calibration comparisons and the map DB:** the `/esoscale` skill.
 
 ## Release 2.0.0 checklist
@@ -64,7 +65,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 9. **Release**
    - [ ] Check the live API version against 101051.
    - [x] `Profiler.lua` and `InvokeAnalyzer.lua` ship (decided 2026-10-30). The profiler only times while `/mr analyzer` is on, and turning the analyzer on resets its counters: coded 2026-10-30, not yet tested in game.
-   - [ ] README and ESOUI changelog.
+   - [ ] README and ESOUI changelog: drafted 2026-10-30 (`README.md`, and the changelog in draft 0005), not yet reviewed.
    - [ ] Pull request to `main`, tag `v2.0.0`, package. Leave `CLAUDE.md` out of the zip.
 
 **Later:** group dungeon checks, format v2, and a URL or export option for other megaservers.

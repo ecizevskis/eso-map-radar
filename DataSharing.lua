@@ -159,6 +159,9 @@ local COLLECTORS = {
 local MAIL_SUBJECT = "MapRadar map data"
 local SEND_EVENT_NAMESPACE = "MapRadar_ShareSend"
 local SEND_TIMEOUT_MS = 10000
+-- A full inbox takes no mail and the game doesn't queue it, so after one the next try waits a week instead of
+-- failing with a chat line at every opening
+local MAILBOX_FULL_WAIT_SECONDS = 7 * 24 * 60 * 60
 
 local hasTriedThisOpening = false
 local pendingSend = nil -- the mail in flight: {values = mapId -> coefficient, count, remaining, recipient}
@@ -251,6 +254,13 @@ local function SendMapData()
         return
     end
 
+    -- Account-wide, so other characters wait too
+    local retryAfter = MapRadar.accountData.shareRetryAfter
+    if retryAfter ~= nil and GetTimeStamp() < retryAfter then
+        MapRadar.debug("[Sharing] Not sending: the collector's mailbox was full, waiting until <<1>>", retryAfter)
+        return
+    end
+
     local maps = CollectUnsentMaps()
     if #maps == 0 then
         return
@@ -309,6 +319,7 @@ local function OnMailSent()
     local send = pendingSend
     pendingSend = nil
     MarkMapsSent(send.values)
+    MapRadar.accountData.shareRetryAfter = nil
 
     local line =
         string.format(
@@ -328,6 +339,13 @@ local function OnMailSendFailed(_, reason)
         return
     end
     pendingSend = nil
+
+    -- From the game's send results as listed in 2014: if the constant is gone, this is a plain failure
+    if MAIL_SEND_RESULT_FAIL_MAILBOX_FULL ~= nil and reason == MAIL_SEND_RESULT_FAIL_MAILBOX_FULL then
+        MapRadar.accountData.shareRetryAfter = GetTimeStamp() + MAILBOX_FULL_WAIT_SECONDS
+        d("MapRadar: the author's mailbox is full, trying again in a week")
+        return
+    end
 
     local reasonText = GetString("SI_SENDMAILRESULT", reason)
     if reasonText == nil or reasonText == "" then

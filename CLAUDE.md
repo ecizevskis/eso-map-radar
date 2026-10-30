@@ -43,12 +43,12 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] Tests in the Lua VM. The mail API calls were checked against the esoui source.
    - [ ] In-game test: a second account mails the collector, then check `receivedMapData` after two reloads.
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
-2a. **Mailbox limits**: found 2026-10-30, deletion coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
+2a. **Mailbox limits**: found 2026-10-30, deletion and the full-inbox wait coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
    - [x] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again. One request at a time with the reads, plain text only, chat line "deleted N map data mails saved earlier". Tests in the Lua VM.
    - [ ] Send fewer, fuller mails: only when 69 maps are ready, or the oldest unsent result is 7 days old (limits to decide).
-   - [ ] Back off when the collector's inbox is full: wait a day or more before trying again, and show the chat line once.
+   - [x] Back off when the collector's inbox is full: on `MAIL_SEND_RESULT_FAIL_MAILBOX_FULL`, one chat line and no try for a week (decided 2026-10-30; `accountData.shareRetryAfter`, account-wide, cleared on success). Coded 2026-10-30, tests in the Lua VM, not yet tested in game.
    - [ ] Decide whether to use a separate collector account, so `@awamani`'s own mail is never blocked.
-   - [ ] In game: check the 72-mail limit and the failure reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted.
+   - [ ] In game: check the 72-mail limit, and that a full inbox gives the sender `MAIL_SEND_RESULT_FAIL_MAILBOX_FULL` (a 2014 list; if it's gone, a full inbox is a plain failure again). After the item 2 test, open the mailbox again and check the saved mails are deleted.
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).

@@ -277,22 +277,35 @@ local function OnSendTimeout(send)
     end
 end
 
+-- The collector account for this megaserver and the player's account name; nil and "noCollector" or "isCollector"
+-- when this account can't send
+local function GetShareRecipient()
+    local recipient = COLLECTORS[GetWorldName()]
+    local displayName = GetDisplayName()
+    if recipient == nil or displayName == nil or displayName == "" then
+        return nil, "noCollector"
+    end
+
+    -- Mail can't be sent to your own account
+    if recipient:lower() == displayName:lower() then
+        return nil, "isCollector"
+    end
+    return recipient, displayName
+end
+
 local function SendMapData()
     local accountData = MapRadar.accountData
     if not accountData.shareCalibrationData then
         return
     end
 
-    local recipient = COLLECTORS[GetWorldName()]
-    local displayName = GetDisplayName()
-    if recipient == nil or displayName == nil or displayName == "" then
-        MapRadar.debug("[Sharing] No collector account for <<1>>", GetWorldName())
-        return
-    end
-
-    -- Mail can't be sent to your own account
-    if recipient:lower() == displayName:lower() then
-        MapRadar.debug("[Sharing] Not sending: this is the collector account")
+    local recipient, displayName = GetShareRecipient()
+    if recipient == nil then
+        if displayName == "isCollector" then
+            MapRadar.debug("[Sharing] Not sending: this is the collector account")
+        else
+            MapRadar.debug("[Sharing] No collector account for <<1>>", GetWorldName())
+        end
         return
     end
 
@@ -829,6 +842,36 @@ CALLBACK_MANAGER:RegisterCallback(
             MapRadar.accountData.shareAsked = false
             MapRadar.accountData.shareCalibrationData = false
             ReloadUI("ingame")
+        end
+
+        -- For testers (not in the README): the next mailbox opening sends what's unsent now, without waiting for a full
+        -- mail, a week, or a day after a failed send. Every other condition still holds (consent, collector, the inbox
+        -- list on screen), and afterwards the normal rule applies again
+        if args == "sharenow" then
+            local accountData = MapRadar.accountData
+            local recipient, reason = GetShareRecipient()
+            local waiting = recipient ~= nil and #CollectUnsentMaps() or 0
+
+            if not accountData.shareCalibrationData then
+                d("MapRadar: turn on map data sharing first (/mr share)")
+            elseif reason == "noCollector" then
+                d("MapRadar: map data is only shared on the EU and NA megaservers")
+            elseif reason == "isCollector" then
+                d("MapRadar: this is the collector account, it doesn't send map data")
+            elseif waiting == 0 then
+                d("MapRadar: no map results to send yet")
+            else
+                accountData.shareWaitingSince = GetTimeStamp() - FULL_MAIL_WAIT_SECONDS
+                accountData.shareRetryAfter = nil
+                d(
+                    string.format(
+                        "MapRadar: %d map %s waiting, sent the next time you open your mailbox (up to %d per mail)",
+                        waiting,
+                        waiting == 1 and "result" or "results",
+                        MAPS_PER_MAIL
+                    )
+                )
+            end
         end
 
         -- /mr flush: what's saved; /mr flush <time>: clear what the import has read

@@ -12,15 +12,17 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 3 and 8 are coded and items 6 and 7 are done so far; the user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 2a, 3 and 8 are coded, items 6 and 7 are done, and item 9 is partly done. No code is left before release: what's left is the in-game tests, the README and changelog review, and the release itself. The user decides when to start each item.
 
-**State at `d5259a9`:**
+**State at `7c92697`:**
 - Every player measures every map except those in `Autoscaled.lua`.
-- Results go to `worldScaleDataSimulated`. Maps with no value also get a real calibration.
+- Results go to `worldScaleDataSimulated`, with quality info in `worldScaleDataInfo`. Maps with no value also get a real calibration.
 - Points that disagree are cleared, and rooms with only 2 points calibrate.
-- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, opening the mailbox mails unsent results to the collector once 69 make a full mail, or once they've waited a week (items 1 and 2a).
-- `BitPacking.lua` has the packing writer and reader.
-- Nothing since 2026-10-26 has been tested in game.
+- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, MapRadar mails unsent results to `@awamani` from the inbox list, a moment after the mailbox opens, once 69 make a full mail or once they've waited a week. A failure waits a day (items 1 and 2a).
+- Developer mode (`/mr devmode`, collector only) saves map data mails to `receivedMapData`, names new maps in `unknownMapNames`, and deletes mails already on disk. `/mr flush <time>` clears what the app has imported (item 2).
+- `BitPacking.lua` has the packing writer and reader (format v1, draft 0003).
+- Every game name new since 1.3.6 is checked against live esoui 12.1.6 (API 101051). `git archive` builds the release zip.
+- Nothing since 2026-10-26 has been tested in game. All of it has tests in the Lua VM.
 
 1. **Packing plus one mail per mailbox opening, with a chat message**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
    - [x] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).

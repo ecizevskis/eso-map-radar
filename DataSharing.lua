@@ -10,7 +10,9 @@ local function MarkMapsSent(sentValues)
     end
 end
 
-local IsMeasuredByPlayers = MapRadarWorldScale.IsMeasuredByPlayers -- WorldScaleCalibrator.lua loads first
+-- WorldScaleCalibrator.lua loads first
+local IsMeasuredByPlayers = MapRadarWorldScale.IsMeasuredByPlayers
+local NameUnknownMap = MapRadarWorldScale.NameUnknownMap
 
 -- Maps listed in Autoscaled.lua ship a zone data value measured by players, so the results sent for
 -- them have been merged and need no more tracking.
@@ -358,7 +360,7 @@ end
 -- mail not saved yet, for the import outside the game, and delete the ones already on disk. An inbox holds
 -- about 72 mails and mail to a full inbox fails, so saved mails have to go. Saved variables only reach disk
 -- on reload or logout, so only mails saved before this session are deleted; one saved now waits for a reload.
--- Nothing is decoded here
+-- A saved body is decoded only to name the maps zone data has no value for; the import decodes the values
 
 local RECEIVE_EVENT_NAMESPACE = "MapRadar_ShareReceive"
 local REQUEST_TIMEOUT_MS = 5000
@@ -483,6 +485,24 @@ local function OnMailRemoved(_, mailId)
     ProcessNextMail()
 end
 
+-- Names, in this client's language, of the maps in a received mail that zone data has no value for, saved in
+-- unknownMapNames for the import. GetMapNameById knows every map, wherever the collector is. A mail that doesn't
+-- decode names nothing; its body is saved all the same
+local function NameReceivedMaps(mail, body)
+    local _, maps = DecodeMessage(body)
+    if maps == nil then
+        MapRadar.debug("[Sharing] Mail <<1>> from <<2>> doesn't decode, its maps aren't named", mail.key, mail.sender)
+        return
+    end
+
+    for _, map in ipairs(maps) do
+        local name = NameUnknownMap(map.mapId)
+        if name ~= nil then
+            MapRadar.debug("[Sharing] New map <<1>> <<2>> in mail from <<3>>", map.mapId, name, mail.sender)
+        end
+    end
+end
+
 local function OnMailReadable(_, mailId)
     -- Also fires for mails the player opens in the inbox
     if mailInFlight == nil or mailInFlight.isDelete or Id64ToString(mailId) ~= mailInFlight.key then
@@ -501,6 +521,7 @@ local function OnMailReadable(_, mailId)
         end
         accountData.receivedMapData[mail.key] = {sender = mail.sender, body = body, saved = GetTimeStamp()}
         savedCount = savedCount + 1
+        NameReceivedMaps(mail, body)
     else
         MapRadar.debug("[Sharing] Mail <<1>> from <<2>> has no text, not saved", mail.key, mail.sender)
     end

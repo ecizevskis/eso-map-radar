@@ -1583,22 +1583,52 @@ local function CalibrateStoredMaps()
     end
 end
 
--- Names of maps with a captured coefficient (calibrated or simulated) that zone data does not cover yet,
--- so the map data app can add those maps when it imports the saved variables. Rebuilt on every load, so
--- maps the zone data covers by now drop out.
+-- unknownMapNames: names of maps that zone data has no value for, so the map data app can add those maps to its
+-- database when it imports the saved variables. It has the maps with a value of this account's own (calibrated or
+-- simulated) and, in developer mode, the maps in received map data mails (DataSharing.lua). A name stays until zone
+-- data covers its map, so names from mails survive later loads.
+local function NeedsMapName(mapId)
+    return GetZoneValue(mapId) == nil and not isSkippedMap(mapId)
+end
+
+-- Saves the map's name, in this client's language, when zone data has no value for it. Returns the name when it's
+-- new to unknownMapNames, otherwise nil. A map ID the game doesn't know has no name and isn't saved
+local function NameUnknownMap(mapId)
+    if not NeedsMapName(mapId) then
+        return nil
+    end
+
+    local rawName = GetMapNameById(mapId)
+    if rawName == nil or rawName == "" then
+        return nil
+    end
+
+    local accountData = MapRadar.accountData
+    if accountData.unknownMapNames == nil then
+        accountData.unknownMapNames = {}
+    end
+    local names = accountData.unknownMapNames
+    local isNew = names[mapId] == nil
+    names[mapId] = zo_strformat("<<1>>", rawName)
+    return isNew and names[mapId] or nil
+end
+
 local function UpdateUnknownMapNames()
     local accountData = MapRadar.accountData
-    local names = {}
+    local names = accountData.unknownMapNames or {}
+    accountData.unknownMapNames = names
 
-    for _, coefficients in ipairs({accountData.worldScaleData, accountData.worldScaleDataSimulated}) do
-        for mapId in pairs(coefficients) do
-            if GetZoneValue(mapId) == nil and not isSkippedMap(mapId) then
-                names[mapId] = zo_strformat("<<1>>", GetMapNameById(mapId))
-            end
+    for mapId in pairs(names) do
+        if not NeedsMapName(mapId) then
+            names[mapId] = nil
         end
     end
 
-    accountData.unknownMapNames = names
+    for _, coefficients in ipairs({accountData.worldScaleData, accountData.worldScaleDataSimulated}) do
+        for mapId in pairs(coefficients) do
+            NameUnknownMap(mapId)
+        end
+    end
 end
 
 -- ==================================================================================================
@@ -1632,7 +1662,8 @@ end
 -- loaded later can keep the function in a local instead of looking it up on every call
 MapRadarWorldScale = {
     GetMeterCoefficient = GetMeterCoefficient,
-    IsMeasuredByPlayers = IsMeasuredByPlayers
+    IsMeasuredByPlayers = IsMeasuredByPlayers,
+    NameUnknownMap = NameUnknownMap
 }
 
 CALLBACK_MANAGER:RegisterCallback(

@@ -41,8 +41,9 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] `/mr devmode`, account-wide. On mailbox open (and inbox updates while it's open), read "MapRadar map data" mails not yet saved, one at a time.
    - [x] Save them as `accountData.receivedMapData[mailId] = {sender, body (packed), saved}`. Chat line "saved N map data mails". Saved mails are deleted after a reload (2a).
    - [x] Tests in the Lua VM. The mail API calls were checked against the esoui source.
-   - [ ] In-game test: a second account mails the collector, then check `receivedMapData` after two reloads.
-   - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version.
+   - [x] Names of new maps (coded 2026-10-31, tests in the Lua VM): each saved mail is decoded, and maps with no zone value get their `GetMapNameById` name in `unknownMapNames`, which the app's import already reads. Names now stay until zone data covers the map, so mail names survive reloads.
+   - [ ] In-game test: a second account mails the collector, then check `receivedMapData` after two reloads. With `/mr debug`, no "doesn't decode" line.
+   - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version. New maps named from `unknownMapNames`.
 2a. **Mailbox limits**: found 2026-10-30, deletion and the wait after a failed send coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
    - [x] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again. One request at a time with the reads, plain text only, chat line "deleted N map data mails saved earlier". Tests in the Lua VM.
    - [ ] Send fewer, fuller mails: only when 69 maps are ready, or the oldest unsent result is 7 days old (limits to decide).

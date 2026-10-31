@@ -150,7 +150,8 @@ local function DecodeMessage(message)
 end
 
 -- ==================================================================================================
--- Sending: one mail each time the player opens their mailbox, only with consent, with a chat line once it's sent
+-- Sending: at most one mail each time the player opens their mailbox, only with consent, with a chat line once it's
+-- sent. A mail goes once it's full, or once results have waited a week
 
 -- The collector account on each megaserver; mail doesn't cross megaservers
 local COLLECTORS = {
@@ -164,6 +165,9 @@ local SEND_TIMEOUT_MS = 10000
 -- After a send fails or gets no answer, the next try waits a day, with no chat line. The data isn't urgent, and a
 -- full collector inbox (about 72 mails; the game doesn't queue mail) would otherwise fail at every opening
 local RETRY_WAIT_SECONDS = 24 * 60 * 60
+-- Full mails only, so small ones don't fill the collector's inbox. Results that can't fill a mail go after a week
+-- anyway: a player who stops measuring, or the maps of an older engine or API version, which can't grow any more
+local FULL_MAIL_WAIT_SECONDS = 7 * 24 * 60 * 60
 
 local hasTriedThisOpening = false
 local pendingSend = nil -- the mail in flight: {values = mapId -> coefficient, count, remaining, recipient}
@@ -231,6 +235,20 @@ local function CollectUnsentMaps()
     return maps
 end
 
+-- CollectUnsentMaps's list cut into one list per engine and API version, oldest first
+local function SplitByVersion(maps)
+    local groups = {}
+    for _, map in ipairs(maps) do
+        local group = groups[#groups]
+        if group == nil or map.engine ~= group[1].engine or map.api ~= group[1].api then
+            group = {}
+            groups[#groups + 1] = group
+        end
+        group[#group + 1] = map
+    end
+    return groups
+end
+
 -- Account-wide, so other characters wait too. Only a send that went through shows a chat line; the reason
 -- for one that didn't goes to /mr debug
 local function WaitBeforeRetry(reasonText)
@@ -246,7 +264,8 @@ local function OnSendTimeout(send)
 end
 
 local function SendMapData()
-    if not MapRadar.accountData.shareCalibrationData then
+    local accountData = MapRadar.accountData
+    if not accountData.shareCalibrationData then
         return
     end
 
@@ -263,7 +282,7 @@ local function SendMapData()
         return
     end
 
-    local retryAfter = MapRadar.accountData.shareRetryAfter
+    local retryAfter = accountData.shareRetryAfter
     if retryAfter ~= nil and GetTimeStamp() < retryAfter then
         MapRadar.debug("[Sharing] Not sending: the last map data mail wasn't sent, waiting until <<1>>", retryAfter)
         return
@@ -271,19 +290,44 @@ local function SendMapData()
 
     local maps = CollectUnsentMaps()
     if #maps == 0 then
+        accountData.shareWaitingSince = nil
         return
     end
 
-    -- The header carries one engine and API version, so a mail never mixes them; the others go next time
-    local first = maps[1]
-    local batch, values = {}, {}
-    for _, map in ipairs(maps) do
-        if #batch == MAPS_PER_MAIL or map.engine ~= first.engine or map.api ~= first.api then
+    -- The header carries one engine and API version, so a mail never mixes them. A full mail goes from the first
+    -- version with one, so an older version's leftovers never hold it back
+    local groups = SplitByVersion(maps)
+    local group = nil
+    for _, candidate in ipairs(groups) do
+        if #candidate >= MAPS_PER_MAIL then
+            group = candidate
             break
         end
-        batch[#batch + 1] = map
-        values[map.mapId] = map.value
     end
+
+    -- No full mail: wait a week from the first opening that found results waiting, then send the oldest version's
+    if group == nil then
+        local now = GetTimeStamp()
+        accountData.shareWaitingSince = accountData.shareWaitingSince or now
+        local sendAt = accountData.shareWaitingSince + FULL_MAIL_WAIT_SECONDS
+        if now < sendAt then
+            MapRadar.debug(
+                "[Sharing] Not sending: <<1>> map results waiting for a full mail of <<2>>, or until <<3>>",
+                #maps,
+                MAPS_PER_MAIL,
+                sendAt
+            )
+            return
+        end
+        group = groups[1]
+    end
+
+    local batch, values = {}, {}
+    for i = 1, math.min(#group, MAPS_PER_MAIL) do
+        batch[i] = group[i]
+        values[group[i].mapId] = group[i].value
+    end
+    local first = batch[1]
 
     local header = {
         format = FORMAT_VERSION,
@@ -328,6 +372,8 @@ local function OnMailSent()
     pendingSend = nil
     MarkMapsSent(send.values)
     MapRadar.accountData.shareRetryAfter = nil
+    -- What's left waits a week from now, unless it fills a mail first
+    MapRadar.accountData.shareWaitingSince = send.remaining > 0 and GetTimeStamp() or nil
 
     local line =
         string.format(
@@ -337,7 +383,7 @@ local function OnMailSent()
         send.recipient
     )
     if send.remaining > 0 then
-        line = line .. string.format(", %d more next time you open your mailbox", send.remaining)
+        line = line .. string.format(", %d more later", send.remaining)
     end
     d(line)
 end

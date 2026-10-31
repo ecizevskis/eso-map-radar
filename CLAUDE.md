@@ -18,7 +18,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 - Every player measures every map except those in `Autoscaled.lua`.
 - Results go to `worldScaleDataSimulated`. Maps with no value also get a real calibration.
 - Points that disagree are cleared, and rooms with only 2 points calibrate.
-- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, opening the mailbox mails unsent results to the collector (item 1).
+- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, opening the mailbox mails unsent results to the collector once 69 make a full mail, or once they've waited a week (items 1 and 2a).
 - `BitPacking.lua` has the packing writer and reader.
 - Nothing since 2026-10-26 has been tested in game.
 
@@ -46,10 +46,10 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version. New maps named from `unknownMapNames`.
 2a. **Mailbox limits**: found 2026-10-30, deletion and the wait after a failed send coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
    - [x] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again. One request at a time with the reads, plain text only, chat line "deleted N map data mails saved earlier". Tests in the Lua VM.
-   - [ ] Send fewer, fuller mails: only when 69 maps are ready, or the oldest unsent result is 7 days old (limits to decide).
+   - [x] Send fewer, fuller mails (decided 2026-10-31): a full mail of 69 at once, from the first engine and API version that has one; otherwise the oldest version's maps once results have waited 7 days (`accountData.shareWaitingSince`, account-wide, restarted after a send that leaves maps, cleared when none are left). Chat line ", N more later". Coded 2026-10-31, tests in the Lua VM, not yet tested in game. README and the 0005 changelog updated.
    - [x] Back off after a failed send, a full inbox included: any failure or no answer waits a day with no chat line, and the reason goes to `/mr debug`. Only a send that went through shows a line (decided 2026-10-30). `accountData.shareRetryAfter`, account-wide, cleared on success. Coded 2026-10-30, tests in the Lua VM, not yet tested in game.
    - [ ] Decide whether to use a separate collector account, so `@awamani`'s own mail is never blocked.
-   - [ ] In game: check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted.
+   - [ ] In game: check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted. A sender with fewer than 69 results gets "Not sending: N map results waiting for a full mail of 69, or until …" (for the item 1 test, use 69 results or set `shareWaitingSince` a week back).
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).

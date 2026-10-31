@@ -151,7 +151,7 @@ end
 
 -- ==================================================================================================
 -- Sending: at most one mail each time the player opens their mailbox, only with consent, with a chat line once it's
--- sent. A mail goes once it's full, or once results have waited a week
+-- sent. A mail goes once it's full, or once results have waited a week, and only from the inbox list
 
 -- The collector account on each megaserver; mail doesn't cross megaservers
 local COLLECTORS = {
@@ -168,9 +168,23 @@ local RETRY_WAIT_SECONDS = 24 * 60 * 60
 -- Full mails only, so small ones don't fill the collector's inbox. Results that can't fill a mail go after a week
 -- anyway: a player who stops measuring, or the maps of an older engine or API version, which can't grow any more
 local FULL_MAIL_WAIT_SECONDS = 7 * 24 * 60 * 60
+-- A moment after the mailbox opens, so the mail screen has settled on its tab
+local SEND_DELAY_MS = 1000
 
 local hasTriedThisOpening = false
+local openingNumber = 0 -- changes at every opening and closing, so a delayed send knows its opening is still on
 local pendingSend = nil -- the mail in flight: {values = mapId -> coefficient, count, remaining, recipient}
+
+-- The inbox list, not the compose screen. The game treats our mail like the player's own: once it's sent, the compose
+-- screen is cleared, and "Send Mail" from the friends list or guild roster opens the mailbox right on it, with the
+-- recipient filled in. Keyboard: the inbox and compose screens are scenes. Gamepad: tabs (fragments) of one scene
+local function IsInboxShowing()
+    if SCENE_MANAGER:IsShowing("mailInbox") then
+        return true
+    end
+    return GAMEPAD_MAIL_INBOX_FRAGMENT ~= nil and SCENE_MANAGER:IsShowing("mailGamepad") and
+        GAMEPAD_MAIL_INBOX_FRAGMENT:IsShowing()
+end
 
 -- A saved quality value as a field: 0 (unknown) when it is missing or doesn't fit
 local function QualityField(value, max)
@@ -322,6 +336,12 @@ local function SendMapData()
         group = groups[1]
     end
 
+    -- A mail is due. Only from the inbox, so the player's own mail isn't cleared; otherwise the next opening tries
+    if not IsInboxShowing() then
+        MapRadar.debug("[Sharing] Not sending: the inbox isn't on screen, trying at the next opening")
+        return
+    end
+
     local batch, values = {}, {}
     for i = 1, math.min(#group, MAPS_PER_MAIL) do
         batch[i] = group[i]
@@ -350,16 +370,28 @@ local function SendMapData()
     )
 end
 
+-- Once per opening, a moment after it, if the mailbox is still open by then
 local function OnMailboxOpened()
-    if hasTriedThisOpening or pendingSend ~= nil then
+    if hasTriedThisOpening or pendingSend ~= nil or not MapRadar.accountData.shareCalibrationData then
         return
     end
     hasTriedThisOpening = true
-    SendMapData()
+
+    openingNumber = openingNumber + 1
+    local opening = openingNumber
+    zo_callLater(
+        function()
+            if opening == openingNumber and pendingSend == nil then
+                SendMapData()
+            end
+        end,
+        SEND_DELAY_MS
+    )
 end
 
 local function OnMailboxClosed()
     hasTriedThisOpening = false
+    openingNumber = openingNumber + 1
 end
 
 local function OnMailSent()

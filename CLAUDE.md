@@ -29,6 +29,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] Chat line on success, recording sent maps with `MarkMapsSent`. A failure or no answer (about 10 s) shows no chat line and waits a day (2a).
    - [x] Tests in the Lua VM.
    - [ ] In-game test of `SendMail` with the inbox open (needs a second account: you can't mail yourself).
+   - [ ] **Decide (found 2026-10-31 in the live esoui source):** the game treats our `SendMail` like the player's own mail. It shows "Mail sent to @awamani" with a sound, and on a failure an error alert with a sound, so a failure isn't silent (at most once a day). On success, the send screen clears To, Subject, Body and queued attachments. "Send Mail" from the friends list or guild roster opens the mailbox on the compose screen with the recipient filled, and our send at that opening wipes it. Suggested: send only when the inbox, not the compose screen, is showing, a moment after opening.
    - Collector: `@awamani` on both EU and NA (decided 2026-10-28), keyed by `GetWorldName()`.
 1a. **Ask players once (popup)**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
    - [x] A dialog 2 s after a loading screen, only at a safe moment (not in combat, a trial, a dungeon, Cyrodiil or a battleground). Buttons "Agree to share" and "No thanks".
@@ -50,7 +51,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] Send fewer, fuller mails (decided 2026-10-31): a full mail of 69 at once, from the first engine and API version that has one; otherwise the oldest version's maps once results have waited 7 days (`accountData.shareWaitingSince`, account-wide, restarted after a send that leaves maps, cleared when none are left). Chat line ", N more later". Coded 2026-10-31, tests in the Lua VM, not yet tested in game. README and the 0005 changelog updated.
    - [x] Back off after a failed send, a full inbox included: any failure or no answer waits a day with no chat line, and the reason goes to `/mr debug`. Only a send that went through shows a line (decided 2026-10-30). `accountData.shareRetryAfter`, account-wide, cleared on success. Coded 2026-10-30, tests in the Lua VM, not yet tested in game.
    - [x] Decide whether to use a separate collector account, so `@awamani`'s own mail is never blocked. **Decided 2026-10-31: keep `@awamani` for now.** The second account is the test sender.
-   - [ ] In game: check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted. A sender with fewer than 69 results gets "Not sending: N map results waiting for a full mail of 69, or until …" (for the item 1 test, use 69 results or set `shareWaitingSince` a week back).
+   - [ ] In game: `/script d(MAIL_MAX_BODY_CHARACTERS, MAX_MAILS_PER_CATEGORY)` (body limit: 69 maps at 700; probably the inbox limit). Check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted. A sender with fewer than 69 results gets "Not sending: N map results waiting for a full mail of 69, or until …" (for the item 1 test, use 69 results or set `shareWaitingSince` a week back).
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).
@@ -71,9 +72,9 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 8. **Leftovers**
    - [x] At load, remove stored records with no points or whose map already has a simulated value (`RemoveUnusableStoredMaps`): coded 2026-10-29, not yet tested in game.
 9. **Release**
-   - [ ] Check the live API version against 101051.
+   - [x] Check the live API version against 101051: the live esoui source (12.1.6, `86832f7b`, 2026-10-19) documents API 101051 (checked 2026-10-31). Every game function, event and constant new since 1.3.6 is in that doc or the live UI source; `DeleteMail` now takes one argument, as there.
    - [x] `Profiler.lua` and `InvokeAnalyzer.lua` ship (decided 2026-10-30). The profiler only times while `/mr analyzer` is on, and turning the analyzer on resets its counters: coded 2026-10-30, not yet tested in game.
    - [ ] README and ESOUI changelog: drafted 2026-10-30 (`README.md`, and the changelog in draft 0005), not yet reviewed.
-   - [ ] Pull request to `main`, tag `v2.0.0`, package. Leave `CLAUDE.md` out of the zip.
+   - [ ] Pull request to `main`, tag `v2.0.0`, package with `git archive --prefix=MapRadar/ -o MapRadar-2.0.0.zip v2.0.0`. `.gitattributes` leaves out `CLAUDE.md`, `.vscode`, `.gitignore` and itself (checked 2026-10-31: the zip has every file the manifest loads).
 
 **Later:** group dungeon checks, format v2, and a URL or export option for other megaservers.

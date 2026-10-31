@@ -494,8 +494,8 @@ ProcessNextMail = function()
 
         mailInFlight = mail
         if mail.isDelete then
-            -- Forced, as both of the game's inboxes do once they've checked what QueueMapDataMails checks
-            DeleteMail(mail.mailId, true)
+            -- One argument, as in the API 101051 doc and both of the game's inboxes (an older source passed true too)
+            DeleteMail(mail.mailId)
         else
             local result = RequestReadMail(mail.mailId)
             local isRefused =

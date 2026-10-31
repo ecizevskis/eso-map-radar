@@ -708,6 +708,11 @@ end
 -- No popups mid-fight or in group content: not in combat, a dungeon or trial, Cyrodiil, Imperial City
 -- or a battleground
 local function IsSafeToAsk()
+    -- On the plain HUD only (the base scene, hud or hudui): not over a menu, and in gamepad mode a dialog asked for
+    -- while a scene isn't fully shown is closed at once as "no choice" (ZO_Dialogs_ShowGamepadDialog)
+    if not SCENE_MANAGER:IsShowingBaseScene() then
+        return false
+    end
     local busy =
         IsUnitInCombat("player") or IsUnitInDungeon("player") or IsPlayerInRaid() or IsPlayerInAvAWorld() or
         IsActiveWorldBattleground()
@@ -772,7 +777,13 @@ ZO_Dialogs_RegisterCustomDialog(
         },
         -- Closed without a button: counts as asked, with sharing off. Skipped once a button answered,
         -- in case the game calls this on every close
-        noChoiceCallback = function()
+        noChoiceCallback = function(dialog)
+            -- Never shown: the gamepad path passes this info table instead of the dialog control when the scene
+            -- isn't fully shown. Not an answer, so ask again after the next loading screen
+            if dialog == ESO_Dialogs[SHARE_ASK_DIALOG] then
+                isAskShown = false
+                return
+            end
             if not MapRadar.accountData.shareAsked then
                 RecordShareAnswer(false)
             end

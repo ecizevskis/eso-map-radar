@@ -13,6 +13,17 @@ local refreshMeterCoefficient = MapRadarPinBase.RefreshMeterCoefficient -- MapRa
 -- ==================================================================================================
 -- Custom pin layer methods
 
+-- The player's texture and color for a HarvestMap pin type, through HarvestMap's getters (Options/GetterSetter.lua);
+-- older versions without them: the saved texture and the default color
+local function getPinTypeLayout(pinTypeId)
+    if Harvest.GetPinTypeTexture and Harvest.GetPinColor then
+        local r, g, b = Harvest.GetPinColor(pinTypeId)
+        return Harvest.GetPinTypeTexture(pinTypeId), {r = r, g = g, b = b}
+    end
+    return Harvest.settings.savedVars.settings.pinLayouts[pinTypeId].texture,
+        Harvest.settings.defaultSettings.pinLayouts[pinTypeId].tint
+end
+
 local function MapRadar_ClearHarvestPins()
     -- Dispose pins
     for k, _ in pairs(MR.customPinLayer) do
@@ -52,16 +63,16 @@ function MapRadar_LoadHarvestPins()
         for pinTypeId, division in pairs(harvestMapPins.mapCache.divisions) do
             if Harvest.InRangePins.worldFilterProfile[pinTypeId] then
                 -- MR.debug("-------------------- PinTypeId <<1>>", MR.getStrVal(pinTypeId))
+                local texturePath, tint = getPinTypeLayout(pinTypeId)
 
                 for diviKey, divI in pairs(division) do
                     -- MR.debug("<<1>>: <<2>> --------------", diviKey, MR.getStrVal(divI))
 
                     for nodeKey, nodeId in pairs(divI) do
                         local x, y = harvestMapPins.mapCache:GetLocal(nodeId)
-                        local texturePath = Harvest.settings.savedVars.settings.pinLayouts[pinTypeId].texture
                         -- MR.debug("<<1>>: <<2>>  (<<3>> <<4>>) <<5>>", nodeKey, MR.getStrVal(nodeId), MR.getStrVal(x), MR.getStrVal(y), texturePath)
 
-                        local customPin = MapRadarHarvestPin:New(nodeId, x, y, pinTypeId, texturePath)
+                        local customPin = MapRadarHarvestPin:New(nodeId, x, y, pinTypeId, texturePath, tint)
                         customPin:UpdatePin(playerX, playerY, heading, true)
                         MR.customPinLayer[nodeId] = customPin
                         -- MR.debug("Added customPin with key: <<1>>", nodeId)

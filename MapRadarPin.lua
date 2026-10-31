@@ -69,17 +69,9 @@ end
 
 -- ========================================================================================
 -- MapRadarPin handling methods
+-- The pin type's own size (read once in New: a changed type makes the pin corrupted and recreated), else the mode's
 function MapRadarPin:SetPinDimensions()
-    local pinType = self.pin:GetPinType()
-    local pinData = zoMapPin.PIN_DATA[pinType]
-
-    if (pinData ~= nil and pinData.size ~= nil) then
-        self.size = pinData.size
-    else
-        self.size = MR.pinSize
-    end
-
-    MapRadarPinBase.SetPinDimensions(self, self.size)
+    MapRadarPinBase.SetPinDimensions(self, self.pinDataSize or MR.pinSize)
 end
 
 function MapRadarPin:ApplyTexture()
@@ -272,6 +264,8 @@ function MapRadarPin:New(pin, key)
 
     radarPin.pin = pin
     radarPin.pinType = pin:GetPinType()
+    local pinData = zoMapPin.PIN_DATA[radarPin.pinType]
+    radarPin.pinDataSize = pinData ~= nil and pinData.size or nil
 
     radarPin.showAlways = pin:IsQuest() or pin:IsUnit() or pin:IsWorldEventPOIPin()
 

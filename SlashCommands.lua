@@ -41,11 +41,16 @@ local function slashCommands(args)
         -- Discards a bad auto-calibration so collection and auto-save run again for this map
         -- (zone data still takes precedence on maps that have it); the simulated value goes too,
         -- since a map that has one is not measured again
-        local mapId = GetCurrentMapId()
-        MapRadar.accountData.worldScaleData[mapId] = nil
-        MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
-        MapRadar.accountData.worldScaleDataInfo[mapId] = nil
-        d("Recalibrating mapId: " .. mapId)
+        if ZO_WorldMap_IsWorldMapShowing() then
+            -- The current map is then the one browsed, not necessarily the player's
+            d("Close the map first: /mr recalibrate works on the map you're on")
+        else
+            local mapId = GetCurrentMapId()
+            MapRadar.accountData.worldScaleData[mapId] = nil
+            MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
+            MapRadar.accountData.worldScaleDataInfo[mapId] = nil
+            d(zo_strformat("Recalibrating map <<1>> (<<2>>)", GetMapNameById(mapId), mapId))
+        end
     end
 
     CALLBACK_MANAGER:FireCallbacks("MapRadar_Reset")

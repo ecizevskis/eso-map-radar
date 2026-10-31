@@ -8,11 +8,12 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
   - 0003: data sharing and message format v1
   - 0004: release checklist with full design notes
   - 0005: ESOUI changelog for 2.0.0
+  - 0006: performance results for 2.0.0 against 1.3.6, as material for the release notes. The benchmark is in `0006-bench\`.
 - **Calibration comparisons and the map DB:** the `/esoscale` skill.
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 2a, 3 and 8 are coded, items 6 and 7 are done, and item 9 is partly done. No code is left before release: what's left is the in-game tests, the README and changelog review, and the release itself. The user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 2a, 3 and 8 are coded, items 6, 7 and 10 are done, and items 4 and 9 are partly done. No code is left before release: what's left is the in-game tests, the README and changelog review, and the release itself. The user decides when to start each item.
 
 **State at `7c92697`:**
 - Every player measures every map except those in `Autoscaled.lua`.
@@ -60,10 +61,17 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] `worldScaleDataInfo[mapId] = {engine, api, points, coverage, how}` from every calculation trigger. The coefficient tables stay plain numbers. Remove an info entry wherever its simulated value is removed.
    - [x] One mail per engine and API version.
    - Open: after a future engine increase, keep older results (suggested) or clear them so maps are measured again.
-4. **Performance**
-   - [ ] Measure `MapRadar_SaveMapCoordinates` with `Profiler.lua`. Consider skipping approximations on zone data maps.
+4. **Performance**: radar loops optimized 2026-10-31 (item 10), not yet tested in game
+   - [x] Measured in a Lua VM benchmark (scratchpad `bench-draw-loop.lua`: the real radar files, 160 world map pins, 2,000 HarvestMap nodes, every API call counted) and cut. Loops pause while the radar is off screen (menus, dialogues, either world map). Pins move with `SetAnchorOffsets`, and edge stacking re-runs only for pins on the edge. Pin callbacks fire only while the analyzer counts them, and shown pins are re-checked only after a settings change. API calls per second: turning 28,554 → 14,400, walking 3,676 → 2,668, menu or map open 248 → 46. Lua time standing still is down 90%. Final pin positions are identical.
+   - [ ] Measure `MapRadar_SaveMapCoordinates` in game: it's now the "Calibrator ms/s" row in `/mr analyzer`. Consider skipping approximations on zone data maps.
 5. **In-game test of everything**
    - [ ] Reload with no errors; the share setting and `/mr share`; collection with the calibrator window closed; `/mr pending` (2 points), `/mr recalibrate`, `/mr report`, `/mr analyzer`.
+   - [ ] From item 10:
+     - The radar follows walking, turning and group members as before, and pauses in menus and on both world maps.
+     - Open the world map, browse another zone and close it: the radar shows the right pins. The game may leave the browsed map current, which was never checked.
+     - Quest pointers (`showPointers`) and their length.
+     - HarvestMap pins in the player's own colors.
+     - The MapPins chest button icon, and the speedometer.
 6. **Brewery check**: done 2026-10-28, no guard needed
    - [x] Olyve's Brewery shows map 7 Stonefalls with `true` inside and outside. No guard: grouping drops or clears interior points, and the entrance maps (1, 7, 143) are in `Autoscaled.lua`, so nobody collects there.
 7. **Zone data sync**: done 2026-10-29, re-exported from the app
@@ -78,5 +86,16 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [x] `Profiler.lua` and `InvokeAnalyzer.lua` ship (decided 2026-10-30). The profiler only times while `/mr analyzer` is on, and turning the analyzer on resets its counters: coded 2026-10-30, not yet tested in game.
    - [ ] README and ESOUI changelog: drafted 2026-10-30 (`README.md`, and the changelog in draft 0005), not yet reviewed.
    - [ ] Pull request to `main`, tag `v2.0.0`, package with `git archive --prefix=MapRadar/ -o MapRadar-2.0.0.zip v2.0.0`. `.gitattributes` leaves out `CLAUDE.md`, `.vscode`, `.gitignore` and itself (checked 2026-10-31: the zip has every file the manifest loads).
+
+10. **Code review against the live esoui source (12.1.6)**: done 2026-10-31, fixes tested in the Lua VM, not yet tested in game. Details in 0004.
+   - [x] Fixed:
+     - Gamepad world map (`gamepad_worldMap`) not detected by the radar, the calibrator or `/mr recalibrate`.
+     - The calibrator collected stand-in (`isSymbolicLocation`) positions.
+     - In gamepad mode the share popup could count as "No thanks" without being shown.
+     - `DeleteMail` arguments (earlier) and the MapPins chest icon path.
+     - HarvestMap settings buttons past a gap weren't refreshed, and HarvestMap colors came from the defaults.
+     - Pointer length got stuck below 64, and the calibrator counter list stayed on screen.
+     - Speedometer timing.
+   - Left as they are (harmless): the settings close button set up twice, 35 pin types missing from `PinTypeNames.lua` (debug names only), animation timelines not reused, global XML template names, and developer-window allocations.
 
 **Later:** group dungeon checks, format v2, and a URL or export option for other megaservers.

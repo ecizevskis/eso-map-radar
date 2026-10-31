@@ -235,7 +235,7 @@ local function CreateModeSection(id, parent, title, config, w, h, customToggles)
     end
 
     if IsAddonRunning("MapPins") then
-        optionStack:addPinButton("showMapPinsChests", "/MapPins/Chest_1.dds", "Show MapPins chests")
+        optionStack:addPinButton("showMapPinsChests", "/MapPins/textures/Chest_1.dds", "Show MapPins chests")
     end
 
     -- Toggles
@@ -423,7 +423,8 @@ local function CreateHarvestMapSettings()
     end
 
     control.Refresh = function(self)
-        for pinTypeId, button in ipairs(self.buttons) do
+        -- Keyed by HarvestMap pin type id, with gaps for hidden types, so pairs (ipairs stops at the first gap)
+        for pinTypeId, button in pairs(self.buttons) do
             button:Refresh()
         end
     end
@@ -440,7 +441,7 @@ local function CreateForm()
     end
 
     local closeButton = CreateControlFromVirtual("$(parent)closeButton", MapRadar_Settings, "ZO_DialogButton")
-    closeButton:SetAnchor(BOTTOMRIGHT, btnSavePosition2, BOTTOMRIGHT, -20, -20)
+    closeButton:SetAnchor(BOTTOMRIGHT, MapRadar_Settings, BOTTOMRIGHT, -20, -20)
     ZO_KeybindButtonTemplate_Setup(
         closeButton,
         "TOGGLE_SYSTEM",

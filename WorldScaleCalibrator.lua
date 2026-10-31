@@ -9,9 +9,16 @@ local getCurrentMapId = GetCurrentMapId
 local zoDistance = zo_distance
 local zoFloor = zo_floor
 local latestMapId = 0
+-- Shown in the calibrator window; zero until the first read (zo_strformat asserts on nil)
 local ScaleData = {
     px = 0,
-    py = 0
+    py = 0,
+    wx = 0,
+    wy = 0,
+    wz = 0,
+    rwx = 0,
+    rwy = 0,
+    rwz = 0
 }
 
 -- Auto-save triggers once the explored path spans this fraction of the map across, down or along
@@ -809,7 +816,7 @@ local function autoSave(mapId, how)
 end
 
 local function readPlayerData()
-    if SCENE_MANAGER:IsShowing("worldMap") then
+    if ZO_WorldMap_IsWorldMapShowing() then
         return -- don't read while browsing the map; player can't move anyway
     end
 
@@ -897,21 +904,27 @@ local function RegisterMapCoordinateCollection()
     EVENT_MANAGER:RegisterForUpdate(
         "MapRadar_SaveMapCoordinates",
         1000,
-        function()
-            if SCENE_MANAGER:IsShowing("worldMap") then
-                return -- don't gather while browsing the map; player can't move anyway
+        -- Timed in /mr analyzer ("Calibrator ms/s"); MapRadar.lua and Profiler.lua have loaded by now
+        MapRadar.Profile("Calibrator", function()
+            -- Both modes' world map scenes. The map stays on a browsed map after it closes, but that only matters
+            -- while it shows: then the player can't move anyway
+            if ZO_WorldMap_IsWorldMapShowing() then
+                return
             end
 
             local mapId = getCurrentMapId()
 
             -- Every map is measured once per account, zone data maps too (the radar keeps the zone value);
             -- maps whose zone data was already measured by players are skipped
-            if MapRadar.accountData.worldScaleDataSimulated[mapId] ~= nil or IsMeasuredByPlayers(mapId) then
+            if MapRadar.accountData.worldScaleDataSimulated[mapId] ~= nil or IsMeasuredByPlayers(mapId) or
+                    isSkippedMap(mapId) then
                 return
             end
 
-            local mapX, mapY, heading, isShownInCurrentMap = getMapPlayerPosition("player")
-            if not isShownInCurrentMap or isSkippedMap(mapId) then
+            -- A symbolic location is a stand-in spot (an interior drawn at its entrance, say): the map position stays
+            -- put while the world position moves, so it can't be measured. The game's own player pin skips it too
+            local mapX, mapY, heading, isShownInCurrentMap, isSymbolicLocation = getMapPlayerPosition("player")
+            if not isShownInCurrentMap or isSymbolicLocation then
                 return
             end
 
@@ -955,7 +968,7 @@ local function RegisterMapCoordinateCollection()
 
                 RefreshPendingList()
             end
-        end
+        end)
     )
 end
 
@@ -978,6 +991,8 @@ end
 local function EnableOrDisableCalibrator()
     if (dataForm ~= nil and dataForm.SetHidden ~= nil) then
         dataForm:SetHidden(not MapRadar.config.showCalibrate)
+        -- A sibling of the form (both under MapRadarContainer), so it isn't hidden with it
+        dataForm.counterList:SetHidden(not MapRadar.config.showCalibrate)
     end
 
     if MapRadar.config.showCalibrate then
@@ -985,6 +1000,11 @@ local function EnableOrDisableCalibrator()
             "MapRadar_WorldCalibrationData",
             100,
             function()
+                -- The MapId label would start live data for every map browsed
+                if ZO_WorldMap_IsWorldMapShowing() then
+                    return
+                end
+
                 readPlayerData()
 
                 if (dataForm ~= nil) then

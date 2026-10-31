@@ -57,6 +57,10 @@ local function CreateInvokeAnalyzerDataForm()
         "EdgeStack ms/s", function()
             return MapRadar.FormatProfile("EdgeStack")
         end)
+    dataForm:AddStack(
+        "Calibrator ms/s", function()
+            return MapRadar.FormatProfile("Calibrator")
+        end)
 end
 
 local function countNewPin()
@@ -86,6 +90,7 @@ local function resetCounters()
     MapRadar.ResetProfile("PinRefresh")
     MapRadar.ResetProfile("PinCheck")
     MapRadar.ResetProfile("EdgeStack")
+    MapRadar.ResetProfile("Calibrator")
 end
 
 -- The update counter runs on every pin update of every draw tick, so counters are only
@@ -96,6 +101,9 @@ local function SetCounting(isEnabled)
         return
     end
     isCounting = isEnabled
+
+    -- The pins only fire their callbacks while they're counted (MapRadarPinBase.lua, which loads after this file)
+    MapRadarPinBase.SetPinCallbacksEnabled(isEnabled)
 
     if isEnabled then
         -- Start from zero, so the first reading isn't everything left over from the last time it was shown

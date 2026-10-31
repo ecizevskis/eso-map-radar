@@ -7,7 +7,8 @@ MapRadarHarvestPin =
 )
 -- ========================================================================================
 -- ctor
-function MapRadarHarvestPin:New(key, x, y, pinTypeId, texturePath)
+-- texturePath and tint ({r, g, b}) are the pin type's, read once per type by MapRadar_LoadHarvestPins
+function MapRadarHarvestPin:New(key, x, y, pinTypeId, texturePath, tint)
     -- A zone has thousands of nodes, so controls are only acquired while a node is in range
     local pin = MapRadarPinBase:New(key, x, y, false, true)
     setmetatable(pin, self)
@@ -15,7 +16,7 @@ function MapRadarHarvestPin:New(key, x, y, pinTypeId, texturePath)
 
     pin.pinTypeId = pinTypeId
     pin.texturePath = texturePath
-    pin.tint = Harvest.settings.defaultSettings.pinLayouts[pinTypeId].tint
+    pin.tint = tint
 
     return pin
 end

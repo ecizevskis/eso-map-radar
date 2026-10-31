@@ -68,10 +68,11 @@ function MapRadar.debugDebounce(formatString, ...)
     MapRadar.lastdebugMsg = msg
 end
 
+local radarContainer = MapRadarContainer
 local radarTexture = MapRadarContainerRadarTexture
 
 -- Localize global objects for better performance
-local sceneManager = SCENE_MANAGER
+local isWorldMapShowing = ZO_WorldMap_IsWorldMapShowing -- keyboard "worldMap" and gamepad "gamepad_worldMap"
 local getPlayerCameraHeading = GetPlayerCameraHeading
 local getMapPlayerPosition = GetMapPlayerPosition
 local pinManager = ZO_WorldMap_GetPinManager()
@@ -97,20 +98,30 @@ local function clearRejectedPins()
 end
 clearRejectedPins()
 
+-- A shown pin stays valid until the settings change (every settings control and slash command fires MapRadar_Reset)
+-- or its type or texture changes (mapPinIntegrityCheck marks it corrupted), so it's only checked again then
+local isRecheckDue = false
+
+-- Nothing is drawn while the radar is off screen (menus, dialogues, the world map: the container's fragment is only in
+-- the hud scenes). The world map also shows other maps' pins in the pin manager, so pins must not be taken from it then
+local function isRadarPaused()
+    return radarContainer:IsHidden() or isWorldMapShowing()
+end
+
 -- https://esoapi.uesp.net/100031/src/ingame/map/mappin.lua.html
 -- https://esodata.uesp.net/100025/src/ingame/map/worldmap.lua.html
 local function registerMapPins()
-    if sceneManager:IsShowing("worldMap") then
-        return -- Block further execution while map is opened
+    if isRadarPaused() then
+        return
     end
 
     local pins = pinManager:GetActiveObjects()
 
-    -- TODO: Should this IsValidPin check be here? or in the pin class?
-
-    -- Dispose invalid pins
+    -- Dispose pins gone from the world map, changed (corrupted) or, after a settings change, no longer wanted
+    local isRecheck = isRecheckDue
+    isRecheckDue = false
     for k, radarPin in pairs(MR.activePins) do
-        if pins[k] ~= radarPin.pin or radarPin.isCorrupted or not MapRadarPin:IsValidPin(radarPin.pin) then
+        if pins[k] ~= radarPin.pin or radarPin.isCorrupted or isRecheck and not MapRadarPin:IsValidPin(radarPin.pin) then
             MR.activePins[k]:Dispose()
             MR.activePins[k] = nil
         end
@@ -194,19 +205,22 @@ end
 -- Event handlers
 local playerHeading, playerX, playerY = 0, 0, 0
 local function mapUpdate()
-    if sceneManager:IsShowing("worldMap") then
-        return -- Block further execution while map is opened
+    if isRadarPaused() then
+        return
     end
 
     local px, py = getMapPlayerPosition("player")
     local heading = getPlayerCameraHeading()
 
-    local hasPlayerMoved = playerHeading ~= heading or playerX ~= px or playerY ~= py
+    local hasTurned = playerHeading ~= heading
+    local hasPlayerMoved = hasTurned or playerX ~= px or playerY ~= py
     playerHeading = heading
     playerX = px
     playerY = py
 
-    radarTexture:SetTextureRotation(-heading, 0.5, 0.5)
+    if hasTurned then
+        radarTexture:SetTextureRotation(-heading, 0.5, 0.5)
+    end
 
     -- One coefficient lookup per tick, shared by all pins
     refreshMeterCoefficient()
@@ -226,6 +240,10 @@ local function mapUpdate()
 end
 
 local function mapPinIntegrityCheck()
+    if isRadarPaused() then
+        return
+    end
+
     for key, radarPin in pairs(MR.activePins) do
         if not radarPin:CheckIntegrity() then
             radarPin.isCorrupted = true
@@ -235,8 +253,8 @@ local function mapPinIntegrityCheck()
 end
 
 local function stackEdgePins()
-    if sceneManager:IsShowing("worldMap") then
-        return -- Pins are not repositioned while map is opened
+    if isRadarPaused() then
+        return -- Pins are not repositioned while the radar is off screen
     end
 
     MapRadarPinBase.StackEdgePins()
@@ -249,6 +267,7 @@ local function initialize(eventType, addonName)
     if addonName ~= "MapRadar" then
         return
     end
+    EVENT_MANAGER:UnregisterForEvent("MapRadar", EVENT_ADD_ON_LOADED)
 
     CALLBACK_MANAGER:FireCallbacks("OnMapRadarInitializing")
 
@@ -285,6 +304,7 @@ local function initialize(eventType, addonName)
 
             -- Settings may have changed which world map pins are valid
             clearRejectedPins()
+            isRecheckDue = true
 
             -- Rebuilding HarvestMap pins is expensive and slider drags reset on every step,
             -- so only do it when they are switched on or off or the mode changes
@@ -304,46 +324,8 @@ end
 -- ==================================================================================================
 -- Event subscription
 
--- This is good to trigger pin reset (if quest changes 1 marker then pin count check does not see difference)
-EVENT_MANAGER:RegisterForEvent(
-    "MapRadar",
-    EVENT_QUEST_ADVANCED,
-    function()
-        zo_callLater(registerMapPins, 200)
-    end
-)
-
-EVENT_MANAGER:RegisterForEvent(
-    "MapRadar",
-    EVENT_QUEST_COMPLETE,
-    function()
-        zo_callLater(registerMapPins, 200)
-    end
-)
-
-EVENT_MANAGER:RegisterForEvent(
-    "MapRadar",
-    EVENT_QUEST_ADDED,
-    function()
-        zo_callLater(registerMapPins, 200)
-    end
-)
-
-EVENT_MANAGER:RegisterForEvent(
-    "MapRadar",
-    EVENT_QUEST_POSITION_REQUEST_COMPLETE,
-    function()
-        zo_callLater(registerMapPins, 200)
-    end
-)
-
-EVENT_MANAGER:RegisterForEvent(
-    "MapRadar",
-    EVENT_QUEST_CONDITION_COUNTER_CHANGED,
-    function()
-        zo_callLater(registerMapPins, 200)
-    end
-)
+-- Quest changes need no events of their own: registerMapPins runs every 200 ms and picks up added or removed quest
+-- pins, a quest pin that moves is redrawn by MapRadarPin:UpdatePin, and one whose icon changes by mapPinIntegrityCheck
 
 EVENT_MANAGER:RegisterForEvent(
     "MapRadar",

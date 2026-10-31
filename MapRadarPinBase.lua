@@ -29,6 +29,13 @@ local rangeMaxDistance = nil
 -- Weak keys, so disposed pins drop out on their own.
 local dirtyPins = setmetatable({}, {__mode = "k"})
 
+-- The pin callbacks (OnMapRadar_NewPin, _RemovePin, _UpdatePin) only fire while something counts them (the analyzer):
+-- UpdatePin runs per pin on every draw tick, and a fired callback costs even with no listener
+local isPinCallbacksEnabled = false
+function MapRadarPinBase.SetPinCallbacksEnabled(enabled)
+    isPinCallbacksEnabled = enabled
+end
+
 -- ========================================================================================
 -- helper methods
 
@@ -40,12 +47,13 @@ local function getMeterCoefficient(mapId)
         return coefficient, isCalibrated
     end
 
-    if getMapType() == MAPTYPE_SUBZONE then
+    local mapType = getMapType()
+    if mapType == MAPTYPE_SUBZONE then
         -- Default sub-zone coefficient
         return 0.00145, false
     end
 
-    if getMapType() == MAPTYPE_ZONE then
+    if mapType == MAPTYPE_ZONE then
         -- Default main zone coefficient
         return 0.0003, false
     end
@@ -387,6 +395,15 @@ end
 
 -- ========================================================================================
 -- MapRadarPinBase handling methods
+
+-- The quest pointer shows while its pin does and pointers are switched on; only touched when that changes
+local function setPointerHidden(radarPin, hidden)
+    if radarPin.isPointerHidden ~= hidden then
+        radarPin.isPointerHidden = hidden
+        radarPin.pointer:SetHidden(hidden)
+    end
+end
+
 function MapRadarPinBase:SetHidden(flag)
     -- Called on every draw tick, so only touch the controls when the state changes
     if self.isHidden == flag or self.texture == nil then
@@ -399,7 +416,7 @@ function MapRadarPinBase:SetHidden(flag)
         self.label:SetHidden(flag)
     end
     if self.pointer ~= nil then
-        self.pointer:SetHidden(flag)
+        setPointerHidden(self, flag or not MR.modeSettings.showPointers)
     end
 end
 
@@ -529,10 +546,13 @@ function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
     local maxRadarDistance = MR.maxRadarDistance
     local radarDistance = self.distance * maxRadarDistance / MR.modeSettings.zoomRange
 
-    -- Beyond the radar edge pins are clamped to it and eased towards their edge stacking offset
+    -- Beyond the radar edge pins are clamped to it and eased towards their edge stacking offset. Only pins on the edge,
+    -- or moving on or off it, change the stacking layout (a group member walking near the player doesn't)
     local isOnEdge = radarDistance > maxRadarDistance
+    if isOnEdge or self.isOnEdge then
+        isLayoutChanged = true
+    end
     self.isOnEdge = isOnEdge
-    isLayoutChanged = true
     if isOnEdge then
         local edgeOffset = self.edgeOffset + (self.edgeTarget - self.edgeOffset) * EDGE_STACK_EASE
         self.edgeOffset = edgeOffset
@@ -553,32 +573,41 @@ function MapRadarPinBase:UpdatePin(playerX, playerY, heading, hasPlayerMoved)
     -- Resize pin
     self:SetPinDimensions()
 
-    -- Reposition pin, skipping moves below half a UI unit (walking moves pins ~0.2 per draw tick)
+    -- Reposition pin, skipping moves below half a UI unit (walking moves pins ~0.2 per draw tick). New controls get
+    -- their one anchor; after that only its offsets change, one API call instead of ClearAnchors and SetAnchor
     local anchorX = self.anchorX
     if anchorX == nil or abs(dx - anchorX) >= 0.5 or abs(dy - self.anchorY) >= 0.5 then
-        self.anchorX, self.anchorY = dx, dy
-
         local texture = self.texture
-        texture:ClearAnchors()
-        texture:SetAnchor(CENTER, MR.playerPinTexture, CENTER, dx, dy)
+        if anchorX == nil then
+            texture:ClearAnchors()
+            texture:SetAnchor(CENTER, MR.playerPinTexture, CENTER, dx, dy)
+        else
+            texture:SetAnchorOffsets(dx, dy)
+        end
+        self.anchorX, self.anchorY = dx, dy
     end
 
-    -- Pointer points only for quests (not affected by range)
-    if self.pointer ~= nil then
+    -- Pointer points only for quests (not affected by range), up to 64 UI units long
+    local pointer = self.pointer
+    if pointer ~= nil then
         local showPointers = MR.modeSettings.showPointers
-        self.pointer:SetHidden(not showPointers)
+        setPointerHidden(self, not showPointers)
 
         if showPointers then
-            self.pointer:SetTextureRotation(angle, 0.5, 1)
-            if radarDistance < 64 then
-                self.pointer:SetDimensions(8, radarDistance)
+            pointer:SetTextureRotation(angle, 0.5, 1)
+            local length = min(radarDistance, 64)
+            if abs(length - self.pointerLength) >= 0.5 then
+                self.pointerLength = length
+                pointer:SetDimensions(8, length)
             end
         end
     end
 
     self:UpdateLabel()
 
-    callbackManager:FireCallbacks("OnMapRadar_UpdatePin", self)
+    if isPinCallbacksEnabled then
+        callbackManager:FireCallbacks("OnMapRadar_UpdatePin", self)
+    end
 end
 
 -- Show distance near pin (only while the pin is visible); subclasses override for extra label data
@@ -682,9 +711,13 @@ function MapRadarPinBase:New(key, x, y, showPointer, hasLazyControls)
         pointerTexture:SetHidden(true)
         radarPin.pointer = pointerTexture
         radarPin.pointerKey = pointerKey
+        radarPin.isPointerHidden = true
+        radarPin.pointerLength = 64
     end
 
-    callbackManager:FireCallbacks("OnMapRadar_NewPin", radarPin)
+    if isPinCallbacksEnabled then
+        callbackManager:FireCallbacks("OnMapRadar_NewPin", radarPin)
+    end
 
     return radarPin
 end
@@ -693,7 +726,9 @@ end
 -- deconstruct
 function MapRadarPinBase:Dispose()
 
-    callbackManager:FireCallbacks("OnMapRadar_RemovePin", self)
+    if isPinCallbacksEnabled then
+        callbackManager:FireCallbacks("OnMapRadar_RemovePin", self)
+    end
 
     -- Pins it pushed off the edge can move back in
     if self.isOnEdge then

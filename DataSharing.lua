@@ -601,6 +601,61 @@ local function OnMailboxClosedForReading()
     ReportMails()
 end
 
+-- The map data app only reads the saved variables, so receivedMapData would grow forever. After an import, the app
+-- shows "/mr flush <time>" with the newest saved time it read; mails saved up to then go. Mails saved this
+-- session aren't on disk yet, so the app can't have read them: they always stay. A cleared mail still in the inbox is
+-- saved again at the next opening, which the import's key on the mail ID makes harmless
+
+local FLUSH_USAGE = "MapRadar: /mr flush <time>, with the time the map data app shows after an import"
+
+local function MailsWord(count)
+    return count == 1 and "mail" or "mails"
+end
+
+-- /mr flush
+local function ReportReceivedMapData()
+    local total, onDisk, newestOnDisk = 0, 0, nil
+    for key, entry in pairs(MapRadar.accountData.receivedMapData or {}) do
+        total = total + 1
+        if savedOnDisk[key] then
+            onDisk = onDisk + 1
+            if entry.saved ~= nil and (newestOnDisk == nil or entry.saved > newestOnDisk) then
+                newestOnDisk = entry.saved
+            end
+        end
+    end
+
+    local line = string.format("MapRadar: %d map data %s saved, %d on disk", total, MailsWord(total), onDisk)
+    if newestOnDisk ~= nil then
+        line = line .. string.format(", the newest saved at %.0f", newestOnDisk)
+    end
+    d(line)
+    d(FLUSH_USAGE)
+end
+
+-- /mr flush <time>
+local function ClearReceivedMapData(upTo)
+    local accountData = MapRadar.accountData
+    local received = accountData.receivedMapData
+    local cleared, left = 0, 0
+
+    for key, entry in pairs(received or {}) do
+        if savedOnDisk[key] and entry.saved ~= nil and entry.saved <= upTo then
+            received[key] = nil
+            cleared = cleared + 1
+        else
+            left = left + 1
+        end
+    end
+    -- Gone with the last entry, as before the first mail
+    if left == 0 then
+        accountData.receivedMapData = nil
+    end
+
+    -- %.0f, not %d: the game's %d is 32-bit, and a mistyped time can be longer
+    d(string.format("MapRadar: cleared %d map data %s saved up to %.0f, %d left", cleared, MailsWord(cleared), upTo, left))
+end
+
 -- ==================================================================================================
 -- Asking the player once whether to share (popup 2 seconds after a loading screen)
 
@@ -731,6 +786,20 @@ CALLBACK_MANAGER:RegisterCallback(
             MapRadar.accountData.shareAsked = false
             MapRadar.accountData.shareCalibrationData = false
             ReloadUI("ingame")
+        end
+
+        -- /mr flush: what's saved; /mr flush <time>: clear what the import has read
+        if args == "flush" then
+            ReportReceivedMapData()
+        end
+        local flushArgs = type(args) == "string" and args:match("^flush%s+(.-)%s*$") or nil
+        if flushArgs ~= nil then
+            local upTo = tonumber(flushArgs)
+            if upTo == nil then
+                d(FLUSH_USAGE)
+            else
+                ClearReceivedMapData(upTo)
+            end
         end
     end
 )

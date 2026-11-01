@@ -60,7 +60,8 @@ local MAP_FIELDS = {
     {"coefficient", 29}, -- x 10^10, rounded
     {"how", 3}, -- how it was calculated
     {"points", 7}, -- capped at 127
-    {"coverage", 7} -- percent
+    {"coverage", 7}, -- percent
+    {"mapType", 4} -- MapTypes.lua, numbered as in the map data app (added 2026-10-31, before any v1 mail was sent)
 }
 
 local MAX_MAP_ID = 2 ^ 13 - 1
@@ -75,7 +76,7 @@ local function SumBits(fields)
 end
 
 -- The game's mail body limit if it has one, otherwise the 700 characters assumed in draft 0003.
--- 69 maps fit in 700 characters
+-- 65 maps fit in 700 characters
 local MAIL_BODY_LIMIT = MAIL_MAX_BODY_CHARACTERS or 700
 local MAPS_PER_MAIL =
     math.min(2 ^ 8 - 1, math.floor(((MAIL_BODY_LIMIT - 2) * 6 - SumBits(HEADER_FIELDS)) / SumBits(MAP_FIELDS)))
@@ -195,12 +196,13 @@ local function QualityField(value, max)
 end
 
 -- Maps with a result not sent yet: the simulated value, otherwise the real calibration, with the quality
--- info saved for it. Skips maps in Autoscaled.lua, maps already sent with the same value, and values the
--- format can't hold. Sorted by engine and API version, then map ID, so each version's maps are together
+-- info saved for it and the map's type. Skips maps in Autoscaled.lua, maps already sent with the same value, and
+-- values the format can't hold. Sorted by engine and API version, then map ID, so each version's maps are together
 local function CollectUnsentMaps()
     local accountData = MapRadar.accountData
     local sent = accountData.worldScaleDataSent
     local simulated = accountData.worldScaleDataSimulated
+    local mapTypes = accountData.mapTypes or {}
 
     local values = {}
     for mapId, coefficient in pairs(accountData.worldScaleData) do
@@ -227,6 +229,8 @@ local function CollectUnsentMaps()
                 how = QualityField(info.how, 2 ^ 3 - 1),
                 points = math.min(info.points or 0, 2 ^ 7 - 1), -- 127 = "127 or more"
                 coverage = math.min(info.coverage or 0, 100),
+                -- Unknown (0) when the player hasn't been on the map since types were detected
+                mapType = QualityField(mapTypes[mapId], 2 ^ 4 - 1),
                 engine = QualityField(info.engine, 2 ^ 6 - 1),
                 api = QualityField(info.api and info.api - 100000, 2 ^ 12 - 1),
                 value = coefficient

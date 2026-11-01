@@ -17,8 +17,10 @@ Settings.lua
 ZoneData.lua
 
 InvokeAnalyzer.lua
+MapTypes.lua
 WorldScaleCalibrator.lua
 DataSharing.lua
+WhereAmI.lua
 
 MapRadar.lua
 SlashCommands.lua

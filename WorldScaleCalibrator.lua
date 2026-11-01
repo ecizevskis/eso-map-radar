@@ -8,6 +8,8 @@ local getUnitRawWorldPosition = GetUnitRawWorldPosition
 local getCurrentMapId = GetCurrentMapId
 local zoDistance = zo_distance
 local zoFloor = zo_floor
+-- MapTypes.lua loads first
+local typePlayerMap = MapRadarMapTypes.OnPlayerMap
 local latestMapId = 0
 -- Shown in the calibrator window; zero until the first read (zo_strformat asserts on nil)
 local ScaleData = {
@@ -97,6 +99,9 @@ local UpdateTemporaryCoefficient
 
 -- Defined with the pending calibration window, used earlier when gathering adds a point
 local RefreshPendingList
+
+-- Defined with the map names further down, used earlier when a coefficient is saved
+local NameUnknownMap
 
 -- Maps excluded from calibration and simulation (mapId -> name, name is just for reference)
 local SKIPPED_MAPS = {
@@ -702,6 +707,10 @@ local function SaveMapScaleCoefficient(mapId, finalCoefficient, how, positions)
         MapRadar.accountData.worldScaleData[mapId] = map1meterCoefficient
     end
 
+    -- A map zone data has no value for gets its name and parent now, not at the next load, so the next reload
+    -- writes them to disk with the value and the import needs one reload instead of two
+    NameUnknownMap(mapId)
+
     local mapName = zo_strformat("<<1>>", GetMapNameById(mapId))
     MapRadar.debug("[Calibrator] Saved simulated coefficient for <<1>> (<<2>>) diff <<3>>", mapName, mapId, diffStr)
 
@@ -913,6 +922,9 @@ local function RegisterMapCoordinateCollection()
             end
 
             local mapId = getCurrentMapId()
+
+            -- The map's type (MapTypes.lua), on every map, measured or not. Does nothing until the map changes
+            typePlayerMap(mapId)
 
             -- Every map is measured once per account, zone data maps too (the radar keeps the zone value);
             -- maps whose zone data was already measured by players are skipped
@@ -1605,15 +1617,36 @@ end
 
 -- unknownMapNames: names of maps that zone data has no value for, so the map data app can add those maps to its
 -- database when it imports the saved variables. It has the maps with a value of this account's own (calibrated or
--- simulated) and, in developer mode, the maps in received map data mails (DataSharing.lua). A name stays until zone
--- data covers its map, so names from mails survive later loads.
+-- simulated) and, in developer mode, the maps in received map data mails (DataSharing.lua) and maps /mr where was used
+-- on (WhereAmI.lua). A name stays until zone data covers its map, so those names survive later loads.
 local function NeedsMapName(mapId)
     return GetZoneValue(mapId) == nil and not isSkippedMap(mapId)
 end
 
+-- unknownMapParents: for each map in unknownMapNames, the zone it belongs to and that zone's parent (MapTypes.lua),
+-- with the parent's name in this client's language, so the import can put a new map in its zone's group instead of
+-- "Ungrouped". Kept and dropped together with the name. Static game data, so maps from mails get one too
+local function SaveMapParent(mapId)
+    local accountData = MapRadar.accountData
+    if accountData.unknownMapParents == nil then
+        accountData.unknownMapParents = {}
+    end
+
+    local zoneId, parentZoneId = MapRadarMapTypes.GetMapZones(mapId)
+    if zoneId == nil then
+        accountData.unknownMapParents[mapId] = nil
+        return
+    end
+    accountData.unknownMapParents[mapId] = {
+        zoneId = zoneId,
+        parentZoneId = parentZoneId,
+        parentName = zo_strformat("<<1>>", GetZoneNameById(parentZoneId))
+    }
+end
+
 -- Saves the map's name, in this client's language, when zone data has no value for it. Returns the name when it's
 -- new to unknownMapNames, otherwise nil. A map ID the game doesn't know has no name and isn't saved
-local function NameUnknownMap(mapId)
+NameUnknownMap = function(mapId)
     if not NeedsMapName(mapId) then
         return nil
     end
@@ -1630,6 +1663,7 @@ local function NameUnknownMap(mapId)
     local names = accountData.unknownMapNames
     local isNew = names[mapId] == nil
     names[mapId] = zo_strformat("<<1>>", rawName)
+    SaveMapParent(mapId)
     return isNew and names[mapId] or nil
 end
 
@@ -1648,6 +1682,19 @@ local function UpdateUnknownMapNames()
         for mapId in pairs(coefficients) do
             NameUnknownMap(mapId)
         end
+    end
+
+    -- Every name has its parent, names kept from mails and from before parents were saved too; a parent without a
+    -- name goes
+    local parents = accountData.unknownMapParents or {}
+    accountData.unknownMapParents = parents
+    for mapId in pairs(parents) do
+        if names[mapId] == nil then
+            parents[mapId] = nil
+        end
+    end
+    for mapId in pairs(names) do
+        SaveMapParent(mapId)
     end
 end
 

@@ -9,17 +9,18 @@ ESO addon: a radar or screen overlay of map pins. It converts map positions to m
   - 0004: release checklist with full design notes
   - 0005: ESOUI changelog for 2.0.0
   - 0006: performance results for 2.0.0 against 1.3.6, as material for the release notes. The benchmark is in `0006-bench\`.
+  - 0007: the interface between the addon and the map data app (`D:\DEV\eso-map-data-app`): every saved variables table, the mail format, the export, and the app's to-do. Update it with any change to them.
 - **Calibration comparisons and the map DB:** the `/esoscale` skill.
 
 ## Release 2.0.0 checklist
 
-This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 2a, 3 and 8 are coded, items 6, 7 and 10 are done, and items 4 and 9 are partly done. No code is left before release: what's left is the in-game tests, the README and changelog review, and the release itself. The user decides when to start each item.
+This is the short status list. Details for each item are in `D:\DEV\draft\MapRadar\0004-release-2.0.0-checklist.md`. When an item is done, tick it here **and** there. Items 1, 1a, 2, 2a, 3, 8 and 11 are coded, items 6, 7 and 10 are done, and items 4 and 9 are partly done. No code is left before release: what's left is the in-game tests, the README and changelog review, and the release itself. The user decides when to start each item.
 
 **State at `7c92697`:**
 - Every player measures every map except those in `Autoscaled.lua`.
 - Results go to `worldScaleDataSimulated`, with quality info in `worldScaleDataInfo`. Maps with no value also get a real calibration.
 - Points that disagree are cleared, and rooms with only 2 points calibrate.
-- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, MapRadar mails unsent results to `@awamani` from the inbox list, a moment after the mailbox opens, once 69 make a full mail or once they've waited a week. A failure waits a day (items 1 and 2a).
+- "Share map data" (`accountData.shareCalibrationData`, `/mr share`) is consent to send. With it, MapRadar mails unsent results to `@awamani` from the inbox list, a moment after the mailbox opens, once 65 make a full mail or once they've waited a week. A failure waits a day (items 1 and 2a).
 - Developer mode (`/mr devmode`, collector only) saves map data mails to `receivedMapData`, names new maps in `unknownMapNames`, and deletes mails already on disk. `/mr flush <time>` clears what the app has imported (item 2).
 - `BitPacking.lua` has the packing writer and reader (format v1, draft 0003).
 - Every game name new since 1.3.6 is checked against live esoui 12.1.6 (API 101051). `git archive` builds the release zip.
@@ -28,7 +29,7 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
 1. **Packing plus one mail per mailbox opening, with a chat message**: coded 2026-10-28 in `DataSharing.lua`, not yet tested in game
    - [x] Checksum in `BitPacking.lua`. Encoder and decoder from one field table (format v1, 0003).
    - [x] Which maps to send: simulated value, else the real calibration. Skip maps in `Autoscaled.lua` and maps already sent with the same ×10¹⁰ value.
-   - [x] Up to 69 maps per mail. Send once per mailbox opening, only with consent, to the collector account for this megaserver.
+   - [x] Up to 65 maps per mail (69 before item 11 added the map type). Send once per mailbox opening, only with consent, to the collector account for this megaserver.
    - [x] Chat line on success, recording sent maps with `MarkMapsSent`. A failure or no answer (about 10 s) shows no chat line and waits a day (2a).
    - [x] Tests in the Lua VM.
    - [ ] In-game test of `SendMail` with the inbox open (needs a second account: you can't mail yourself). With a mail due, "Send Mail" from the friends list must send nothing and keep the recipient (`/mr debug`: "the inbox isn't on screen"); the inbox then sends, in keyboard and gamepad mode.
@@ -51,11 +52,11 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
    - [ ] Blazor import (later): checksum, decode format v1, results per contributor, map, engine and API version. New maps named from `unknownMapNames`. Keyed on the mail ID, so a mail saved again is harmless. After an import, show `/mr flush <newest saved time read>` to copy into chat.
 2a. **Mailbox limits**: found 2026-10-30, deletion and the wait after a failed send coded 2026-10-30 in `DataSharing.lua`, not yet tested in game. An inbox holds about 72 mails (UESP, check in game), and mail to a full inbox fails instead of waiting. With many sharing players the collector's inbox fills almost at once and stays full, while saved variables stay small (about 0.8 KB per full mail).
    - [x] Developer mode deletes saved mails, but only those already in `receivedMapData` when the game loaded, so already on disk. Cycle: open the mailbox, reload, open it again. One request at a time with the reads, plain text only, chat line "deleted N map data mails saved earlier". Tests in the Lua VM.
-   - [x] Send fewer, fuller mails (decided 2026-10-31): a full mail of 69 at once, from the first engine and API version that has one; otherwise the oldest version's maps once results have waited 7 days (`accountData.shareWaitingSince`, account-wide, restarted after a send that leaves maps, cleared when none are left). Chat line ", N more later". Coded 2026-10-31, tests in the Lua VM, not yet tested in game. README and the 0005 changelog updated.
+   - [x] Send fewer, fuller mails (decided 2026-10-31): a full mail of 65 at once, from the first engine and API version that has one; otherwise the oldest version's maps once results have waited 7 days (`accountData.shareWaitingSince`, account-wide, restarted after a send that leaves maps, cleared when none are left). Chat line ", N more later". Coded 2026-10-31, tests in the Lua VM, not yet tested in game. README and the 0005 changelog updated.
    - [x] `/mr sharenow` for beta testers (added 2026-10-31, not in the README): the next mailbox opening sends what's unsent, with no wait for a full mail, the week, or the day after a failed send. Everything else still applies (consent, collector, the inbox list on screen), and the normal rule comes back after the send. It says why when nothing can go. Tests in the Lua VM, not yet tested in game.
    - [x] Back off after a failed send, a full inbox included: any failure or no answer waits a day with no chat line, and the reason goes to `/mr debug`. Only a send that went through shows a line (decided 2026-10-30). `accountData.shareRetryAfter`, account-wide, cleared on success. Coded 2026-10-30, tests in the Lua VM, not yet tested in game.
    - [x] Decide whether to use a separate collector account, so `@awamani`'s own mail is never blocked. **Decided 2026-10-31: keep `@awamani` for now.** The second account is the test sender.
-   - [ ] In game: `/script d(MAIL_MAX_BODY_CHARACTERS, MAX_MAILS_PER_CATEGORY)` (body limit: 69 maps at 700; probably the inbox limit). Check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted. A sender with fewer than 69 results gets "Not sending: N map results waiting for a full mail of 69, or until …" (for the item 1 test, use `/mr sharenow` before opening the mailbox).
+   - [ ] In game: `/script d(MAIL_MAX_BODY_CHARACTERS, MAX_MAILS_PER_CATEGORY)` (body limit: 65 maps at 700; probably the inbox limit). Check the 72-mail limit, and with `/mr debug` on, the reason a sender gets from a full inbox. After the item 2 test, open the mailbox again and check the saved mails are deleted. A sender with fewer than 65 results gets "Not sending: N map results waiting for a full mail of 65, or until …" (for the item 1 test, use `/mr sharenow` before opening the mailbox).
 3. **Quality info with every result**: coded 2026-10-28, not yet tested in game
    - [x] `ENGINE_VERSION` constant (1 = as released, 0 = unknown). Increase it when a saved value could come out differently.
    - [x] Addon version constant (`ADDON_VERSION` in `DataSharing.lua`, added with item 1).
@@ -98,5 +99,16 @@ This is the short status list. Details for each item are in `D:\DEV\draft\MapRad
      - Pointer length got stuck below 64, and the calibrator counter list stayed on screen.
      - Speedometer timing.
    - Left as they are (harmless): the settings close button set up twice, 35 pin types missing from `PinTypeNames.lua` (debug names only), animation timelines not reused, global XML template names, and developer-window allocations.
+
+11. **Map types**: coded 2026-10-31, tests in the Lua VM. Checked in game 2026-11-01: two solo dungeons, a zone (Hew's Bane) and a city (Rimmen), automatic typing included. Details in 0004.
+   - [x] `MapTypes.lua`: `MapRadarMapTypes.TYPE` numbered as the app's `MapType.cs` (Unknown 0, Zone 1, Subzone 2, Delve 3, PublicDungeon 4, Dungeon 5, Trial 6, DungeonSolo 7). The rules read the player's state, so a map is typed only while the player is on it.
+   - [x] The calibrator's 1 s loop types every map once per map change and after each loading screen, into `accountData.mapTypes[mapId]`. Unknown never replaces a saved type.
+   - [x] The loading screen's type goes first (2026-11-01): addons do get `EVENT_PREPARE_FOR_JUMP` and its `zoneDisplayType`. Kept per zone for the session, so it's unknown after a reload inside an instance. Moon Hunter Keep (Solo) had no entrance POI, and only the loading screen named it.
+   - [x] Format v1 has a 4-bit `mapType` per map (0 = unknown), so 65 maps per mail. Still v1: no v1 mail was ever sent. 0003, README and the 0005 changelog updated.
+   - [x] `/mr where` (developer mode, not in the README): type, reason and every signal, and saves the type. Also prints the map's parent zone, and since 2026-11-01 saves the name and parent when zone data has no value for the map (tests in the Lua VM).
+   - [x] Parent zone (2026-11-01): every map in `unknownMapNames`, the collector's mail maps included, gets `unknownMapParents[mapId] = {zoneId, parentZoneId, parentName}`. Its zone comes from `GetMapInfoById`, and `GetParentZoneId` is followed up to a zone that is its own parent. Static, so nothing is sent for it. Kept and dropped with the name. A map's name and parent are saved with its value in `SaveMapScaleCoefficient` (all three save paths), not at the next load, so one reload writes all three for the import.
+   - [ ] In game: `/mr where` in a delve, a public dungeon, a group dungeon, a trial, a house and a battleground. Also enter a delve through its door, to see whether a door transition gives a loading screen type too.
+   - [ ] The app: import `mapTypes` into `Maps.MapType`, decode `mapType` from mails, and put new maps in the group named by `unknownMapParents` instead of "Ungrouped". To-do list in 0007 section 8. **First:** the app's decoder still has the format without `mapType` and would decode real mails wrong.
+   - [ ] URL share (later): the parent zone and the name must reach the app too, since a web endpoint can't look them up. **Decided 2026-11-01:** developer mode will save the name, zone and parent of every map ID once per game update, and the app imports that table. Format v1 stays as it is. Not built (0007 section 9).
 
 **Later:** group dungeon checks, format v2, and a URL or export option for other megaservers.

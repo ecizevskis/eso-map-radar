@@ -77,9 +77,10 @@ If a map's distances look wrong, use `/mr recalibrate` on it.
 Measurements from many players help fill in maps that have no scale yet and correct the ones that are off.
 
 - MapRadar asks once, with a popup at a quiet moment (not in combat, a dungeon, a trial, Cyrodiil, Imperial City or a battleground). Nothing is sent unless you agree.
-- If you agree, your results go to the author (@awamani, on the EU and NA megaservers) in an in-game mail, "MapRadar map data", when you open your mailbox. A mail holds 65 results and goes once it's full, or once your results have waited a week, so the author's mailbox doesn't fill with small ones. A chat message tells you each time. Each map is sent once, and again only if its value changes.
+- If you agree, your results go to the author (@awamani, on the EU and NA megaservers) in an in-game mail, "MapRadar map data", when you open your mailbox. A mail holds up to 64 results and goes once it's full, or once your results have waited a week, so the author's mailbox doesn't fill with small ones. A chat message tells you each time. Each map is sent once, and again only if its value changes.
 - The mail contains:
   - for each map: its ID, the measured scale, how many points and how much coverage it was measured from, how it was calculated, and what kind of place it is (zone, city, delve, public dungeon, dungeon, solo dungeon or trial), worked out while you were there;
+  - for a map whose measured scale differs by more than 0.5% from the game's own scale (read from the game while you were on the map), that scale too, so such maps can be looked at;
   - the addon version, the game API version and the calculation version;
   - a number made from your @name, so results from one account can be grouped. The mail shows your @name as its sender anyway, like every mail.
 - Nothing else is sent: no positions, characters or anything else about your game.

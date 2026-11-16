@@ -49,6 +49,7 @@ local function slashCommands(args)
             MapRadar.accountData.worldScaleData[mapId] = nil
             MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
             MapRadar.accountData.worldScaleDataInfo[mapId] = nil
+            MapRadar.accountData.worldScaleDataApiDrift[mapId] = nil
             d(zo_strformat("Recalibrating map <<1>> (<<2>>)", GetMapNameById(mapId), mapId))
         end
     end

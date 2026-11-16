@@ -55,31 +55,40 @@ local HEADER_FIELDS = {
     {"mapCount", 8}
 }
 
+-- A field with onlyIf is written only when that earlier field is 1, so a map takes 64 bits, or 93 with a drift
 local MAP_FIELDS = {
     {"mapId", 13},
     {"coefficient", 29}, -- x 10^10, rounded
     {"how", 3}, -- how it was calculated
     {"points", 7}, -- capped at 127
     {"coverage", 7}, -- percent
-    {"mapType", 4} -- MapTypes.lua, numbered as in the map data app (added 2026-10-31, before any v1 mail was sent)
+    {"mapType", 4}, -- MapTypes.lua, numbered as in the map data app (added 2026-10-31, before any v1 mail was sent)
+    -- 1 when the value is over 0.5% from the game's own scale (worldScaleDataApiDrift), which then follows as a
+    -- coefficient x 10^10 (added 2026-11-04, before any v1 mail was sent)
+    {"apiDrift", 1, default = 0},
+    {"apiScale", 29, onlyIf = "apiDrift"}
 }
 
 local MAX_MAP_ID = 2 ^ 13 - 1
 local MAX_SCALED_COEFFICIENT = 2 ^ 29 - 1
 
-local function SumBits(fields)
+-- Bits of a set of fields; with values, only the conditional fields that are written for them
+local function SumBits(fields, values)
     local total = 0
     for _, field in ipairs(fields) do
-        total = total + field[2]
+        if field.onlyIf == nil or (values ~= nil and values[field.onlyIf] == 1) then
+            total = total + field[2]
+        end
     end
     return total
 end
 
--- The game's mail body limit if it has one, otherwise the 700 characters assumed in draft 0003.
--- 65 maps fit in 700 characters
+-- The game's mail body limit if it has one, otherwise the 700 characters assumed in draft 0003, less the 2 checksum
+-- characters and the header. 64 maps fit in 700 characters, fewer when some carry a drift
 local MAIL_BODY_LIMIT = MAIL_MAX_BODY_CHARACTERS or 700
-local MAPS_PER_MAIL =
-    math.min(2 ^ 8 - 1, math.floor(((MAIL_BODY_LIMIT - 2) * 6 - SumBits(HEADER_FIELDS)) / SumBits(MAP_FIELDS)))
+local MAP_BITS_PER_MAIL = (MAIL_BODY_LIMIT - 2) * 6 - SumBits(HEADER_FIELDS)
+local MAX_MAPS_PER_MAIL = 2 ^ 8 - 1
+local MAPS_PER_MAIL = math.min(MAX_MAPS_PER_MAIL, math.floor(MAP_BITS_PER_MAIL / SumBits(MAP_FIELDS)))
 
 -- Coefficients are sent as whole numbers x 10^10, the 10 decimals SavedVariables keep
 local function ScaleCoefficient(coefficient)
@@ -95,20 +104,29 @@ local function ContributorId(displayName)
     return hash
 end
 
+-- A missing value with a default (apiDrift) is written as the default
 local function WriteFields(writer, fields, values)
     for _, field in ipairs(fields) do
-        writer:Write(values[field[1]], field[2])
+        if field.onlyIf == nil or values[field.onlyIf] == 1 then
+            local value = values[field[1]]
+            if value == nil then
+                value = field.default
+            end
+            writer:Write(value, field[2])
+        end
     end
 end
 
 local function ReadFields(reader, fields)
     local values = {}
     for _, field in ipairs(fields) do
-        local value = reader:Read(field[2])
-        if value == nil then
-            return nil
+        if field.onlyIf == nil or values[field.onlyIf] == 1 then
+            local value = reader:Read(field[2])
+            if value == nil then
+                return nil
+            end
+            values[field[1]] = value
         end
-        values[field[1]] = value
     end
     return values
 end
@@ -195,14 +213,29 @@ local function QualityField(value, max)
     return value
 end
 
+-- The game's own scale for a simulated value that drifts from it, as the scaled whole number; nil when there's no
+-- drift entry or the scale doesn't fit the field
+local function ScaledApiScale(drift)
+    if drift == nil or drift.scale == nil then
+        return nil
+    end
+    local scaled = ScaleCoefficient(drift.scale)
+    if scaled < 1 or scaled > MAX_SCALED_COEFFICIENT then
+        return nil
+    end
+    return scaled
+end
+
 -- Maps with a result not sent yet: the simulated value, otherwise the real calibration, with the quality
--- info saved for it and the map's type. Skips maps in Autoscaled.lua, maps already sent with the same value, and
--- values the format can't hold. Sorted by engine and API version, then map ID, so each version's maps are together
+-- info saved for it, the map's type and its drift from the game's scale. Skips maps in Autoscaled.lua, maps already
+-- sent with the same value, and values the format can't hold. Sorted by engine and API version, then map ID, so each
+-- version's maps are together
 local function CollectUnsentMaps()
     local accountData = MapRadar.accountData
     local sent = accountData.worldScaleDataSent
     local simulated = accountData.worldScaleDataSimulated
     local mapTypes = accountData.mapTypes or {}
+    local drifts = accountData.worldScaleDataApiDrift or {}
 
     local values = {}
     for mapId, coefficient in pairs(accountData.worldScaleData) do
@@ -220,8 +253,11 @@ local function CollectUnsentMaps()
         local isSent = sent[mapId] ~= nil and ScaleCoefficient(sent[mapId]) == scaled
 
         if fits and not isSent and not IsMeasuredByPlayers(mapId) then
-            -- The info describes the simulated value; a real calibration sent in its place goes out as unknown
-            local info = simulated[mapId] ~= nil and accountData.worldScaleDataInfo[mapId] or {}
+            -- The info and the drift describe the simulated value; a real calibration sent in its place goes out as
+            -- unknown, with no drift
+            local isSimulated = simulated[mapId] ~= nil
+            local info = isSimulated and accountData.worldScaleDataInfo[mapId] or {}
+            local apiScale = isSimulated and ScaledApiScale(drifts[mapId]) or nil
 
             maps[#maps + 1] = {
                 mapId = mapId,
@@ -231,6 +267,8 @@ local function CollectUnsentMaps()
                 coverage = math.min(info.coverage or 0, 100),
                 -- Unknown (0) when the player hasn't been on the map since types were detected
                 mapType = QualityField(mapTypes[mapId], 2 ^ 4 - 1),
+                apiDrift = apiScale ~= nil and 1 or 0,
+                apiScale = apiScale,
                 engine = QualityField(info.engine, 2 ^ 6 - 1),
                 api = QualityField(info.api and info.api - 100000, 2 ^ 12 - 1),
                 value = coefficient
@@ -251,6 +289,22 @@ local function CollectUnsentMaps()
         end
     )
     return maps
+end
+
+-- The first maps of a version's list that fit one mail, in order: as many as the bits allow (a map with a drift takes
+-- more), at most 255. Second value: true when the mail is full, so no further map would fit
+local function TakeMailBatch(group)
+    local batch, bits = {}, 0
+    for _, map in ipairs(group) do
+        local mapBits = SumBits(MAP_FIELDS, map)
+        if #batch >= MAX_MAPS_PER_MAIL or bits + mapBits > MAP_BITS_PER_MAIL then
+            return batch, true
+        end
+        batch[#batch + 1] = map
+        bits = bits + mapBits
+    end
+    -- Everything fit; full only if not even a map without a drift would fit any more
+    return batch, #batch >= MAX_MAPS_PER_MAIL or bits + SumBits(MAP_FIELDS) > MAP_BITS_PER_MAIL
 end
 
 -- CollectUnsentMaps's list cut into one list per engine and API version, oldest first
@@ -328,16 +382,17 @@ local function SendMapData()
     -- The header carries one engine and API version, so a mail never mixes them. A full mail goes from the first
     -- version with one, so an older version's leftovers never hold it back
     local groups = SplitByVersion(maps)
-    local group = nil
+    local batch = nil
     for _, candidate in ipairs(groups) do
-        if #candidate >= MAPS_PER_MAIL then
-            group = candidate
+        local candidateBatch, isFull = TakeMailBatch(candidate)
+        if isFull then
+            batch = candidateBatch
             break
         end
     end
 
     -- No full mail: wait a week from the first opening that found results waiting, then send the oldest version's
-    if group == nil then
+    if batch == nil then
         local now = GetTimeStamp()
         accountData.shareWaitingSince = accountData.shareWaitingSince or now
         local sendAt = accountData.shareWaitingSince + FULL_MAIL_WAIT_SECONDS
@@ -350,7 +405,7 @@ local function SendMapData()
             )
             return
         end
-        group = groups[1]
+        batch = TakeMailBatch(groups[1])
     end
 
     -- A mail is due. Only from the inbox, so the player's own mail isn't cleared; otherwise the next opening tries
@@ -359,10 +414,9 @@ local function SendMapData()
         return
     end
 
-    local batch, values = {}, {}
-    for i = 1, math.min(#group, MAPS_PER_MAIL) do
-        batch[i] = group[i]
-        values[group[i].mapId] = group[i].value
+    local values = {}
+    for _, map in ipairs(batch) do
+        values[map.mapId] = map.value
     end
     local first = batch[1]
 

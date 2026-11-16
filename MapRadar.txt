@@ -18,6 +18,7 @@ ZoneData.lua
 
 InvokeAnalyzer.lua
 MapTypes.lua
+ApiMapScale.lua
 WorldScaleCalibrator.lua
 DataSharing.lua
 WhereAmI.lua

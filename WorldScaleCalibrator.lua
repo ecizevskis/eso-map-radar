@@ -59,6 +59,24 @@ local MIN_IDLE_VISITS_FOR_TWO_POINTS = 5
 -- position seen in it, so the 2 points can sit on both sides of a cell edge, too close for a precise scale
 local MIN_TWO_POINT_WORLD_DISTANCE = 500
 
+-- The game's own scale (ApiMapScale.lua, draft 0008) is taken while a map is measured and compared with the final
+-- value; it never reaches the radar. A sample when the map has none, then each time the player is this far (m) from
+-- every spot sampled this session, up to MAX_API_SAMPLES per map. When the game can't tell the scale (an edge between
+-- pieces of the map, say), the next try waits API_RETRY_MS
+local API_SAMPLE_SPACING = 200
+local MAX_API_SAMPLES = 8
+local API_RETRY_MS = 10000
+
+-- A final value further than this (a fraction) from the samples' median is kept in worldScaleDataApiDrift and shared.
+-- Normal maps agreed within 0.014%; Blackreach's pieces differ by up to about 0.65%
+local API_DRIFT_LIMIT = 0.005
+
+local getApiMapScale = MapRadarApiMapScale.GetCurrentMapScale -- ApiMapScale.lua loads first
+
+-- This session's sampled spots (raw cm, {x, z}) and next try (ms) per map
+local apiSampleSpots = {}
+local apiRetryAt = {}
+
 -- Version of the calculation, saved with each coefficient and sent with shared results. Increase it whenever
 -- a saved value could come out differently: the calculation (grouping, baselines, EvaluateClusters and its
 -- 15% and 25% limits, the two-point calculation), the thresholds above or the trigger rules. Not for UI,
@@ -228,6 +246,53 @@ local function GetOrCreateStoredMapData(mapId)
     end
 
     return stored
+end
+
+-- Takes the game's scale here for a map being measured, into its stored record (apiScales), so the samples survive
+-- reloads with the points and are compared with the final value when it's saved (CompareWithApiScale)
+local function SampleApiScale(mapId, rawX, rawZ)
+    local stored = GetOrCreateStoredMapData(mapId)
+    local samples = stored.apiScales
+    local count = samples ~= nil and #samples or 0
+    if count >= MAX_API_SAMPLES then
+        return
+    end
+
+    local now = GetFrameTimeMilliseconds()
+    if apiRetryAt[mapId] ~= nil and now < apiRetryAt[mapId] then
+        return
+    end
+
+    -- Once a map has samples, another only from a spot far from every one sampled this session
+    local spots = apiSampleSpots[mapId]
+    if count > 0 and spots ~= nil then
+        local spacing = API_SAMPLE_SPACING * 100
+        for _, spot in ipairs(spots) do
+            local dx, dz = rawX - spot[1], rawZ - spot[2]
+            if dx * dx + dz * dz < spacing * spacing then
+                return
+            end
+        end
+    end
+
+    local scale = getApiMapScale()
+    if scale == nil then
+        apiRetryAt[mapId] = now + API_RETRY_MS
+        return
+    end
+    apiRetryAt[mapId] = nil
+
+    if samples == nil then
+        samples = {}
+        stored.apiScales = samples
+    end
+    samples[#samples + 1] = scale
+
+    if spots == nil then
+        spots = {}
+        apiSampleSpots[mapId] = spots
+    end
+    spots[#spots + 1] = {rawX, rawZ}
 end
 
 -- Replaces the stored points of a map with its live points (live data includes everything restored)
@@ -676,6 +741,67 @@ local function ComputeMapClusters(mapData)
     return SummarizeClusters(coefficientClusters)
 end
 
+-- Median, lowest and highest of a list of numbers
+local function MedianOf(values)
+    local sorted = {}
+    for i, value in ipairs(values) do
+        sorted[i] = value
+    end
+    table.sort(sorted)
+
+    local count = #sorted
+    local median
+    if count % 2 == 1 then
+        median = sorted[(count + 1) / 2]
+    else
+        median = (sorted[count / 2] + sorted[count / 2 + 1]) / 2
+    end
+    return median, sorted[1], sorted[count]
+end
+
+-- Compares a final value (map units per metre) with the game's scale sampled while the map was measured. Further than
+-- API_DRIFT_LIMIT apart, the comparison is kept in worldScaleDataApiDrift and shared with the value; otherwise an
+-- earlier entry for the map goes. No samples, no comparison
+local function CompareWithApiScale(mapId, value)
+    local drifts = MapRadar.accountData.worldScaleDataApiDrift
+    drifts[mapId] = nil
+
+    local stored = MapRadar.accountData.worldScaleDataUnresolved[mapId]
+    local samples = stored ~= nil and stored.apiScales or nil
+    if samples == nil or #samples == 0 then
+        return
+    end
+
+    local scale, lowest, highest = MedianOf(samples)
+    local drift = value / scale - 1
+    if math.abs(drift) <= API_DRIFT_LIMIT then
+        MapRadar.debug(
+            "[Calibrator] Map <<1>> agrees with the game's scale (<<2>>, <<3>> samples)",
+            mapId,
+            string.format("%+.3f%%", drift * 100),
+            #samples
+        )
+        return
+    end
+
+    drifts[mapId] = {
+        value = value,
+        scale = scale,
+        min = lowest,
+        max = highest,
+        samples = #samples,
+        drift = drift,
+        engine = ENGINE_VERSION,
+        api = GetAPIVersion()
+    }
+    MapRadar.debug(
+        "[Calibrator] Map <<1>> differs from the game's scale by <<2>> (<<3>> samples)",
+        mapId,
+        string.format("%+.2f%%", drift * 100),
+        #samples
+    )
+end
+
 -- how is a HOW_CALCULATED code; positions are the keyed points the coefficient was calculated from
 local function SaveMapScaleCoefficient(mapId, finalCoefficient, how, positions)
     local map1meterCoefficient = 100 / finalCoefficient
@@ -692,6 +818,9 @@ local function SaveMapScaleCoefficient(mapId, finalCoefficient, how, positions)
         coverage = math.max(1, math.floor(GetPositionsCoverage(positions) * 100 + 0.5)),
         how = how
     }
+
+    -- Against the game's own scale where the player was, before the stored samples are dropped below
+    CompareWithApiScale(mapId, map1meterCoefficient)
 
     -- Deviation vs the current baseline (zone data takes precedence, same order as the radar)
     local origValue = GetZoneValue(mapId) or MapRadar.accountData.worldScaleData[mapId]
@@ -953,7 +1082,9 @@ local function RegisterMapCoordinateCollection()
             end
 
             local _, wx, _, wz = getUnitRawWorldPosition("player")
-            -- local _, rwx, _, rwz = getUnitRawWorldPosition("player");
+
+            -- The game's own scale here, compared with the final value when it's saved; the radar never uses it
+            SampleApiScale(mapId, wx, wz)
 
             -- Z parameter is used instead of Y because Y is elevation
             if AddPosition(mapId, mapX, mapY, wx, wz) then
@@ -1122,6 +1253,7 @@ end
 local function DeleteSimulatedRecord(mapId)
     MapRadar.accountData.worldScaleDataSimulated[mapId] = nil
     MapRadar.accountData.worldScaleDataInfo[mapId] = nil
+    MapRadar.accountData.worldScaleDataApiDrift[mapId] = nil
 
     -- Drop any in-progress gathering data so collection starts clean for this map.
     -- Resetting latestMapId forces checkMapIdUpdated to re-initialize the table on the next tick.
@@ -1753,6 +1885,17 @@ CALLBACK_MANAGER:RegisterCallback(
         for mapId in pairs(MapRadar.accountData.worldScaleDataInfo) do
             if MapRadar.accountData.worldScaleDataSimulated[mapId] == nil then
                 MapRadar.accountData.worldScaleDataInfo[mapId] = nil
+            end
+        end
+
+        -- Simulated values further than 0.5% from the game's own scale: mapId -> {value, scale, min, max, samples,
+        -- drift, engine, api}. Kept in step with the simulated values like the info
+        if MapRadar.accountData.worldScaleDataApiDrift == nil then
+            MapRadar.accountData.worldScaleDataApiDrift = {}
+        end
+        for mapId in pairs(MapRadar.accountData.worldScaleDataApiDrift) do
+            if MapRadar.accountData.worldScaleDataSimulated[mapId] == nil then
+                MapRadar.accountData.worldScaleDataApiDrift[mapId] = nil
             end
         end
 

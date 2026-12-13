@@ -321,6 +321,46 @@ local function SplitByVersion(maps)
     return groups
 end
 
+local SECONDS_PER_DAY = 24 * 60 * 60
+
+-- A GetTimeStamp() time as the player's local date and time, "2026-11-23 18:59", for debug lines. The game has no
+-- local date function (GetDateStringFromTimestamp doesn't say which zone, and has no time), so the zone comes from
+-- the local and UTC times of day now, rounded to 15 minutes as every zone is (which also absorbs a second ticking
+-- between the two calls), then taken between -10 and +13:45 hours. +14 reads like -10 (Hawaii), a day early
+local function FormatLocalTime(timestamp)
+    local offset = GetSecondsSinceMidnight() - GetTimeStamp() % SECONDS_PER_DAY
+    offset = math.floor(offset / 900 + 0.5) * 900
+    local min = -10 * 3600
+    offset = (offset - min) % SECONDS_PER_DAY + min
+
+    local localTime = timestamp + offset
+    local days = math.floor(localTime / SECONDS_PER_DAY)
+    local secondsOfDay = localTime - days * SECONDS_PER_DAY
+
+    -- Days since 1970-01-01 to year, month and day (the proleptic Gregorian calendar, in 400-year eras from March)
+    local z = days + 719468
+    local era = math.floor(z / 146097)
+    local dayOfEra = z - era * 146097
+    local yearOfEra =
+        math.floor(
+        (dayOfEra - math.floor(dayOfEra / 1460) + math.floor(dayOfEra / 36524) - math.floor(dayOfEra / 146096)) / 365
+    )
+    local dayOfYear = dayOfEra - (365 * yearOfEra + math.floor(yearOfEra / 4) - math.floor(yearOfEra / 100))
+    local monthFromMarch = math.floor((5 * dayOfYear + 2) / 153)
+    local day = dayOfYear - math.floor((153 * monthFromMarch + 2) / 5) + 1
+    local month = monthFromMarch < 10 and monthFromMarch + 3 or monthFromMarch - 9
+    local year = yearOfEra + era * 400 + (month <= 2 and 1 or 0)
+
+    return string.format(
+        "%04d-%02d-%02d %02d:%02d",
+        year,
+        month,
+        day,
+        math.floor(secondsOfDay / 3600),
+        math.floor(secondsOfDay % 3600 / 60)
+    )
+end
+
 -- Account-wide, so other characters wait too. Only a send that went through shows a chat line; the reason
 -- for one that didn't goes to /mr debug
 local function WaitBeforeRetry(reasonText)
@@ -369,7 +409,10 @@ local function SendMapData()
 
     local retryAfter = accountData.shareRetryAfter
     if retryAfter ~= nil and GetTimeStamp() < retryAfter then
-        MapRadar.debug("[Sharing] Not sending: the last map data mail wasn't sent, waiting until <<1>>", retryAfter)
+        MapRadar.debug(
+            "[Sharing] Not sending: the last map data mail wasn't sent, waiting until <<1>>",
+            FormatLocalTime(retryAfter)
+        )
         return
     end
 
@@ -401,7 +444,7 @@ local function SendMapData()
                 "[Sharing] Not sending: <<1>> map results waiting for a full mail of <<2>>, or until <<3>>",
                 #maps,
                 MAPS_PER_MAIL,
-                sendAt
+                FormatLocalTime(sendAt)
             )
             return
         end
